@@ -39,7 +39,7 @@ public class WorkZoneScreen extends Screen {
     /** 第一选择点（聊天提示、清单坐标栏都用它）。 */
     private final BlockPos origin;
     private final ManualTheme theme = ManualThemes.current();
-    private String selectedType = WorkZone.TYPE_ROAD;
+    private String selectedType = com.worldplayers.resident.ZoneType.ROAD.id();
     private EditBox nameBox;
     private int pageLeft;
     private int pageTop;
@@ -138,27 +138,15 @@ public class WorkZoneScreen extends Screen {
                     Math.max(0, nameW - this.font.width("…"))) + "…";
             gui.drawString(this.font, shownLabel, nameX, rowY + 6, this.theme.inkColor(), false);
             boolean overButton = inside(mouseX, mouseY, buttonX, rowY, buttonW, BUTTON_H);
-            // 悬浮提示：农田（不能种水稻）、挖掘 / 填充（规格 3.1）
+            // 悬浮提示：农田（不能种水稻）、挖掘 / 填充（规格 3.1）、渔场（15 号规则 5.1）
             if (overButton) {
-                if (WorkZone.TYPE_FARM.equals(type)) {
-                    tooltipKey = "gui.worldplayers.zone.type.farm.tooltip";
-                } else if (WorkZone.TYPE_MINE.equals(type)) {
-                    tooltipKey = "gui.worldplayers.zone.type.mine.tooltip";
-                } else if (WorkZone.TYPE_FISHERY.equals(type)) {
-                    // 15 号规则 5.1：框只标站位，水不用框
+                // 渔场说明只在选择屏出现，元数据表里故意留空（手册类型列表不显示它）
+                if (com.worldplayers.resident.ZoneType.FISHERY.equals(
+                        com.worldplayers.resident.ZoneType.of(type))) {
                     tooltipKey = "gui.worldplayers.zone.type.fishery.tooltip";
                     wrapTooltip = true;
-                } else if (WorkZone.TYPE_FILL.equals(type)) {
-                    tooltipKey = "gui.worldplayers.zone.type.fill.tooltip";
-                } else if (WorkZone.TYPE_ENTERTAINMENT.equals(type)) {
-                    // 14 号文档 1.6：「用于恢复心情值 / For restoring Mood」
-                    tooltipKey = "gui.worldplayers.zone.type.entertainment.tooltip";
-                } else if (WorkZone.TYPE_CUSTOM.equals(type)) {
-                    // 2026-11-25 主人：白纸图标、可部署员工、工作状态文字
-                    tooltipKey = "gui.worldplayers.zone.type.custom.tooltip";
-                } else if (WorkZone.TYPE_FORBIDDEN.equals(type)) {
-                    // 主人 2026-11-23：禁行区域说明
-                    tooltipKey = "gui.worldplayers.zone.type.forbidden.tooltip";
+                } else {
+                    tooltipKey = com.worldplayers.resident.ZoneType.of(type).tooltipKey();
                 }
             }
             boolean hovered = overButton && !selected;
@@ -298,7 +286,8 @@ public class WorkZoneScreen extends Screen {
         // 聊天提示（主人 2026-11-20）：道路一条文案，其它类型统一「××工作区」
         if (this.minecraft != null && this.minecraft.player != null) {
             BlockPos first = this.origin == null ? this.min : this.origin;
-            Component line = WorkZone.TYPE_ROAD.equals(this.selectedType)
+            Component line = com.worldplayers.resident.ZoneType.ROAD.equals(
+                    com.worldplayers.resident.ZoneType.of(this.selectedType))
                 ? Component.translatable("chat.worldplayers.zone.created_road",
                     name, first.getX(), first.getY(), first.getZ())
                 : Component.translatable("chat.worldplayers.zone.created_work",

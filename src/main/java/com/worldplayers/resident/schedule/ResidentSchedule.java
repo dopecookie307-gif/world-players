@@ -5,6 +5,7 @@ import com.worldplayers.resident.ResidentEntity;
 import com.worldplayers.resident.ResidentJobs;
 import com.worldplayers.resident.WorkZone;
 import com.worldplayers.resident.WorkZoneData;
+import com.worldplayers.resident.ZoneType;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -30,11 +31,11 @@ import net.minecraft.world.level.block.BedBlock;
  * <p>存读档：阶段 / 三个计时器都进 NBT（读档从 0 开始本来也能接受，存了体验更连贯）。</p>
  */
 public final class ResidentSchedule {
-    /** 工作时间：10 分钟。 */
+    /** 工作时间默认值：10 分钟（真实值走 {@code WPServerConfig.workDurationTicks()}）。 */
     public static final int WORK_TICKS = 20 * 60 * 10;
-    /** 自由时间：有工作 10 分钟。 */
+    /** 自由时间默认值：有工作 10 分钟（真实值走配置）。 */
     public static final int FREE_WORK_TICKS = 20 * 60 * 10;
-    /** 自由时间：无业 20 分钟。 */
+    /** 自由时间默认值：无业 20 分钟（真实值走 {@code WPServerConfig.freeIdleDurationTicks()}）。 */
     public static final int FREE_IDLE_TICKS = 20 * 60 * 20;
     /** 游荡多久才去检测一次娱乐区：1 分钟。 */
     public static final int STROLL_CHECK_TICKS = 20 * 60;
@@ -150,6 +151,54 @@ public final class ResidentSchedule {
     }
 
     // ------------------------------------------------------------------
+    // 外部强制切阶段（0.4 互动 HUD / ScheduleService，2026-12-11 新增）
+    // ------------------------------------------------------------------
+
+    /**
+     * 强制切到指定阶段（互动 HUD 的「工作 / 自由活动 / 回家休息」按钮）。
+     *
+     * <p>只会重置该阶段的计时；不会改写居民的模式（jobKey），模式由
+     * {@code ResidentModeService} 管。切 WORK 时**清今日工作累计**（主人 2026-12-11 定）。</p>
+     */
+    public void forcePhase(Phase phase) {
+        // 别让下一次 tick 的 init 把刚切好的阶段又覆盖回去
+        this.initialized = true;
+        this.phase = phase;
+        switch (phase) {
+            case WORK -> {
+                this.workTicks = 0;
+                this.entertainPlanned = false;
+                this.entertainmentTarget = null;
+            }
+            case FREE -> {
+                this.freeTicks = 0;
+                this.strollTicks = 0;
+                this.entertainPlanned = false;
+                this.entertainmentTarget = null;
+            }
+            case SLEEP -> {
+                this.sleepRequested = true;
+                this.entertainPlanned = false;
+                this.entertainmentTarget = null;
+            }
+        }
+    }
+
+    /** 重置当前阶段的计时（不换阶段）。 */
+    public void resetTimers() {
+        switch (this.phase) {
+            case WORK -> this.workTicks = 0;
+            case FREE -> {
+                this.freeTicks = 0;
+                this.strollTicks = 0;
+                this.entertainPlanned = false;
+                this.entertainmentTarget = null;
+            }
+            case SLEEP -> this.sleepRequested = true;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // 每 tick
     // ------------------------------------------------------------------
 
@@ -167,7 +216,8 @@ public final class ResidentSchedule {
             return;
         }
         // 被玩家翻背包：视同事件，冻结
-        if (!this.resident.canLookAround()) {
+        // 0.4：互动 HUD 例外 —— 玩家看倒计时时日程必须继续走（主人 2026-12-11 要求）
+        if (!this.resident.canLookAround() && !this.resident.interactHudOpen()) {
             return;
         }
         this.refreshWork(level);
@@ -195,10 +245,8 @@ public final class ResidentSchedule {
         this.zoneCacheCd = ZONE_CACHE_TICKS;
         WorkZone zone = WorkZoneData.get(level).findByEmployee(this.resident.getUUID().toString());
         boolean hadWork = this.hasWork;
-        // 道路 / 禁行 / 娱乐都不算「工作场所」
-        this.hasWork = zone != null && !WorkZone.TYPE_ROAD.equals(zone.type())
-            && !WorkZone.TYPE_FORBIDDEN.equals(zone.type())
-            && !zone.isEntertainment();
+        // 道路 / 禁行 / 娱乐都不算「工作场所」（元数据表 workplace）
+        this.hasWork = zone != null && ZoneType.of(zone.type()).workplace();
         this.workZone = this.hasWork ? zone : null;
         // 新指派到工作区：**立刻去上班**（2026-11-23 主人报「被指派后继续游荡」：
         // 以前要等自由时间走完 / 下一轮才开始，流浪居民又没有床，体感就是"永远不上班"）
@@ -251,7 +299,7 @@ public final class ResidentSchedule {
         if (ResidentJobs.SOCIAL.equals(this.resident.activityKey())) {
             return;
         }
-        if (++this.workTicks >= WORK_TICKS) {
+        if (++this.workTicks >= workDurationTicks()) {
             this.enterFree();
         }
     }
@@ -439,7 +487,28 @@ public final class ResidentSchedule {
     }
 
     private int freeDuration() {
-        return this.hasWork ? FREE_WORK_TICKS : FREE_IDLE_TICKS;
+        return this.hasWork ? freeWorkDurationTicks() : freeIdleDurationTicks();
+    }
+
+    /** 工作阶段时长（tick，走服务端配置；默认 12000 = 10 分钟）。 */
+    public static int workDurationTicks() {
+        return com.worldplayers.config.WPServerConfig.workDurationTicks();
+    }
+
+    /** 有工作时的自由阶段时长（tick，走服务端配置）。 */
+    public static int freeWorkDurationTicks() {
+        return com.worldplayers.config.WPServerConfig.freeWorkDurationTicks();
+    }
+
+    /**
+     * 无业居民的自由阶段时长（tick）= 工作时长 + 自由时长。
+     *
+     * <p>主人 2026-12-11 定：无业居民一天内的日程依旧是「工作 + 自由」的总时长，
+     * 两项都配成 10 分钟时就是 20 分钟。</p>
+     */
+    /** 无业居民的自由阶段时长（tick，走服务端配置；默认 24000 = 20 分钟）。 */
+    public static int freeIdleDurationTicks() {
+        return com.worldplayers.config.WPServerConfig.freeIdleDurationTicks();
     }
 
     private static boolean isRealBed(ServerLevel level, BlockPos pos) {

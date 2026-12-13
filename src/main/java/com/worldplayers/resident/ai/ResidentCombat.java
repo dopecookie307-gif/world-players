@@ -124,10 +124,16 @@ public final class ResidentCombat {
     /**
      * 绝对不打：铁傀儡不论野生还是玩家造的，居民都绝不还手；铁傀儡也不会把居民当目标
      * （{@code ResidentHate} 里同一个判定）。
+     *
+     * <p>F8（2026-12-12）：玩家友方单位也进这份名单 —— 驯服的狗 / 猫 / 马、村民、家畜、
+     * 其他 mod 的玩家友方（{@link com.worldplayers.compat.allies.PlayerAllies}）。
+     * 居民不主动打、被打不还手，别的居民也不会来「帮忙」。</p>
      */
     public static boolean isProtected(Entity entity) {
         return entity instanceof IronGolem
             || entity instanceof ResidentEntity
+            // F8：玩家友方单位（含车万女仆 / 数据包 tag / 家畜 / 村民）
+            || com.worldplayers.compat.allies.PlayerAllies.isFriendly(entity)
             // Modular Golems（v0.2.1）：所有傀儡 —— 含未来新增的 —— 居民都绝不还手/绝不横扫
             || (com.worldplayers.compat.modulargolems.ModularGolemsCompat.isLoaded()
                 && com.worldplayers.compat.modulargolems.ModularGolemsCompat.isGolem(entity))

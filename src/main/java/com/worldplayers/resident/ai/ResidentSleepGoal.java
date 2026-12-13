@@ -14,7 +14,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 /**
  * 睡觉（v0.3.0 T8 的第一块，主人 2026-11-21）：体力见底回床之后**睡下并恢复体力**。
  *
- * <p>数值（主人拍板）：睡觉时 **0.3 / 秒**（每 tick 0.015），体力回到 **90%** 自动起床。
+ * <p>数值（主人拍板）：睡觉时体力 **0.3 / 秒**（每 tick 0.015），体力回到 **90%** 自动起床。
  * 10% → 90% 需要 80 点 ≈ **267 秒（约 4 分 27 秒）**。这比原版 MC 的一晚（约 7 分钟）短，
  * 所以一个晚上足够回满；如果想要「睡满一夜才满」，把 {@link #REST_PER_TICK} 改成 0.01 即可（400 秒）。</p>
  *
@@ -41,12 +41,16 @@ public class ResidentSleepGoal extends Goal {
      */
     public static final float WAKE_THRESHOLD = 100.0F;
     /**
-     * 自然睡醒回复的心情（14 号文档 4 / 数值定稿）：每次 **28~32 随机**（平均 30）。
+     * 睡觉时心情恢复的间隔（2026-12-11 晚主人定）：**每 20 秒 +1**。
      *
-     * <p>被打断 / 回笼觉失败**不给**；睡觉过程本身不扣心情。</p>
+     * <p>改掉了旧的「自然睡醒一次 +28~32」：现在心情**按实际躺在床上睡着的时长**慢慢恢复，
+     * 满睡 5 分钟（体力 10% → 100%）约 **+15**；被打断时**已睡的那部分保留**
+     * （直接改 mood 值，不再有「打断不给」这条）。</p>
+     *
+     * <p>为什么不是醒的时候一次性给：休息的收益应该跟着「真的睡了多久」走，
+     * 这样「睡一半被叫起来」和「睡满」的差别是自然的。</p>
      */
-    public static final int WAKE_MOOD_MIN = 28;
-    public static final int WAKE_MOOD_MAX = 32;
+    public static final int MOOD_RECOVER_INTERVAL_TICKS = 20 * 20;
     /** 离床多近才睡（和「回床」的停止距离一致）。 */
     private static final double SLEEP_RANGE = 2.5D;
 
@@ -63,6 +67,8 @@ public class ResidentSleepGoal extends Goal {
     private BlockPos bed;
     /** 本次是否用了原版睡眠姿势（决定起床时要不要 stopSleeping / 挪出床）。 */
     private boolean vanillaSleep;
+    /** 心情恢复的计时（每 {@link #MOOD_RECOVER_INTERVAL_TICKS} tick +1）。 */
+    private int moodRecoverTicks;
 
     public ResidentSleepGoal(ResidentEntity resident) {
         this.resident = resident;
@@ -157,6 +163,12 @@ public class ResidentSleepGoal extends Goal {
         // 睡觉回体力：0.3 / 秒。最后一次直接顶到 100，避免浮点误差卡在 99.99 永远不醒
         float next = this.resident.stamina() + REST_PER_TICK;
         this.resident.setStamina(next >= WAKE_THRESHOLD ? WAKE_THRESHOLD : next);
+        // 睡觉回心情：每 20 秒 +1（2026-12-11 晚主人定）。计时不清零 ——
+        // 跟随 / 站立打断后回来接着睡，余下的秒数继续算，不会「重新从 0 开始攒」。
+        if (++this.moodRecoverTicks >= MOOD_RECOVER_INTERVAL_TICKS) {
+            this.moodRecoverTicks = 0;
+            this.resident.setMood(this.resident.mood() + 1.0F);
+        }
     }
 
     @Override
@@ -166,11 +178,8 @@ public class ResidentSleepGoal extends Goal {
         // 起床、体力停在原处，**不记续睡窗口、不算回笼觉失败**；
         // 取消跟随 / 站立后日程仍是 SLEEP，tickBedReturn 会带他回床接着睡。
         boolean pausedByMode = !ResidentJobs.IDLE.equals(this.resident.jobKey());
-        // 自然睡醒回复心情 +28~32（14 号文档：被打断 / 回笼觉失败不给）
+        // 心情不再在这里一次性给：睡觉期间每 20 秒 +1（见 tick()），打断时已睡的也算数。
         if (naturalWake) {
-            int gain = WAKE_MOOD_MIN
-                + this.resident.getRandom().nextInt(WAKE_MOOD_MAX - WAKE_MOOD_MIN + 1);
-            this.resident.setMood(this.resident.mood() + gain);
             // 自然睡醒 = 新一天（14 号文档 3.16）：日程回到工作 / 自由
             this.resident.schedule().onNaturalWake();
         }

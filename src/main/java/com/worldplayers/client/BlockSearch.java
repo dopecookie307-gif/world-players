@@ -121,7 +121,8 @@ public final class BlockSearch {
     /**
      * 搜索（规格 4.3）：空输入 → 最近使用 + 注册顺序补；
      * {@code #tag} → tag 内方块；{@code @modid} → 该命名空间；
-     * 其余按「id / 英文名 / tag / 中文名 完全相等 → 前缀 → 包含 → 拼音」排序。
+     * 其余按**匹配度百分比**排序（名字完全对应 100%，局部对应按字数占比），
+     * 同分再用「tag 命中」和注册顺序兜底。
      */
     public static List<Entry> search(String raw) {
         String input = raw == null ? "" : raw.strip();
@@ -129,25 +130,30 @@ public final class BlockSearch {
             List<Entry> recent = recentEntries();
             return recent.size() > MATCH_LIMIT ? recent.subList(0, MATCH_LIMIT) : recent;
         }
-        String query = normalizeQuery(input);
-        if (query.startsWith("#")) {
-            return byTag(query.substring(1));
+        String normalized = input.toLowerCase(Locale.ROOT).replace(' ', '_');
+        if (normalized.startsWith("#")) {
+            return byTag(normalizeId(normalized.substring(1)));
         }
-        if (query.startsWith("@")) {
-            return byNamespace(query.substring(1));
+        if (normalized.startsWith("@")) {
+            return byNamespace(normalizeId(normalized.substring(1)));
         }
+        // id 类查询（英文 / 下划线）走 normalizeId；名字类查询保留中文，不能被 normalizeId 删掉
+        String idQuery = normalizeId(input);
+        String nameQuery = normalized;
         List<Entry> tagFirst = new ArrayList<>();
-        if (TAG_NAMES.contains(withNamespace(query))) {
-            tagFirst.addAll(byTag(query));
+        if (!idQuery.isEmpty() && TAG_NAMES.contains(withNamespace(idQuery))) {
+            tagFirst.addAll(byTag(idQuery));
         }
         List<Scored> scored = new ArrayList<>();
         for (Entry entry : all()) {
-            int score = score(entry, query);
-            if (score < 99) {
-                scored.add(new Scored(entry, score));
+            int percent = percent(entry, nameQuery, idQuery);
+            if (percent > 0) {
+                scored.add(new Scored(entry, percent, tagRank(entry, idQuery)));
             }
         }
-        scored.sort(Comparator.comparingInt(Scored::score)
+        // 匹配度高的在前；同分时 tag 命中的在前；再同分按注册顺序
+        scored.sort(Comparator.comparingInt(Scored::percent).reversed()
+            .thenComparingInt(Scored::tagRank)
             .thenComparingInt(s -> s.entry().order()));
         List<Entry> out = new ArrayList<>(tagFirst);
         for (Scored item : scored) {
@@ -162,38 +168,48 @@ public final class BlockSearch {
         return out;
     }
 
-    private record Scored(Entry entry, int score) {
+    private record Scored(Entry entry, int percent, int tagRank) {
     }
 
-    /** 逐项打分（越小越优先，99 = 不匹配）。 */
-    private static int score(Entry entry, String query) {
-        String path = entry.path();
-        String en = normalizeName(entry.enName());
-        if (entry.id().equals(query) || path.equals(query)) {
+    /** 匹配度（0~100，越大越优先）：名字 / 英文名 / id 的覆盖百分比，拼音借 JEC 兜底。 */
+    private static int percent(Entry entry, String nameQuery, String idQuery) {
+        int best = 0;
+        if (!nameQuery.isEmpty()) {
+            best = Math.max(best, coverage(entry.name(), nameQuery));
+            best = Math.max(best, coverage(normalizeName(entry.enName()), nameQuery));
+            // 拼音（全拼 / 首字母）：只在输入是拉丁字母时借 JEC，排在中文/英文精确匹配之后
+            if (JEC && nameQuery.matches("[a-z0-9_]+")) {
+                if (com.worldplayers.compat.jec.JecMatch.startsWith(entry.name(), nameQuery)) {
+                    best = Math.max(best, 80);
+                } else if (com.worldplayers.compat.jec.JecMatch.contains(entry.name(), nameQuery)) {
+                    best = Math.max(best, 70);
+                }
+            }
+        }
+        if (!idQuery.isEmpty()) {
+            best = Math.max(best, coverage(entry.id(), idQuery));
+            best = Math.max(best, coverage(entry.path(), idQuery));
+        }
+        return best;
+    }
+
+    /** 查询串覆盖文本的比例：完全相等 100，包含则按字数占比（如「石砖」/「末地石砖」= 50）。 */
+    private static int coverage(String text, String query) {
+        if (text == null || text.isEmpty() || query == null || query.isEmpty()) {
             return 0;
         }
-        if (en.equals(query)) {
-            return 1;
+        if (text.equals(query)) {
+            return 100;
         }
-        if (tagMatches(entry.tag(), query)) {
-            return 2;
+        if (text.contains(query)) {
+            return Math.max(1, Math.round(query.length() * 100.0F / text.length()));
         }
-        if (entry.name().equals(query)) {
-            return 3;
-        }
-        if (path.startsWith(query) || en.startsWith(query) || entry.name().startsWith(query)
-                || tagPath(entry.tag()).startsWith(query)) {
-            return 4;
-        }
-        if (path.contains(query) || en.contains(query) || entry.name().contains(query)) {
-            return 5;
-        }
-        // 拼音：借 JEC 自带的 PinIn（全拼 / 首字母 / 简繁都能匹配）；没装 JEC 就没有这一档
-        if (JEC && (com.worldplayers.compat.jec.JecMatch.startsWith(entry.name(), query)
-                || com.worldplayers.compat.jec.JecMatch.contains(entry.name(), query))) {
-            return 6;
-        }
-        return 99;
+        return 0;
+    }
+
+    /** tag 命中只做同分时的次级排序。 */
+    private static int tagRank(Entry entry, String idQuery) {
+        return !idQuery.isEmpty() && tagMatches(entry.tag(), idQuery) ? 0 : 1;
     }
 
     private static List<Entry> byTag(String tagQuery) {

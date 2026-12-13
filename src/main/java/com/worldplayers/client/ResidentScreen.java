@@ -5,6 +5,7 @@ import com.worldplayers.menu.ResidentMenu;
 import com.worldplayers.network.ResidentSettingsPayload;
 import com.worldplayers.resident.ResidentEntity;
 import com.worldplayers.resident.ResidentSkins;
+import com.worldplayers.ui.widget.WpPaintedButton;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -274,11 +275,7 @@ public class ResidentScreen extends AbstractContainerScreen<ResidentMenu> {
         int y = backY();
         boolean hovered = mouseX >= x && mouseX <= x + BACK_SIZE && mouseY >= y && mouseY <= y + BACK_SIZE;
         gui.fill(x, y, x + BACK_SIZE, y + BACK_SIZE, hovered ? 0xFF9A9A9A : 0xFF6E6E6E);
-        int glyph = 0xFFFFFFFF;
-        gui.fill(x + 3, y + 5, x + 9, y + 7, glyph);
-        gui.fill(x + 3, y + 4, x + 5, y + 8, glyph);
-        gui.fill(x + 4, y + 3, x + 6, y + 5, glyph);
-        gui.fill(x + 4, y + 7, x + 6, y + 9, glyph);
+        WpPaintedButton.arrowLeft(gui, x, y, 0xFFFFFFFF);
     }
 
     /** 框外右侧两个图标：铁胸甲 = 正版账号皮肤；金镐子 = 打开自定义皮肤文件夹。 */

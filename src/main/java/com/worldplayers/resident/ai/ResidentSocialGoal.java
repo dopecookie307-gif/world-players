@@ -39,22 +39,26 @@ public class ResidentSocialGoal extends Goal {
     private static final double STOP_DISTANCE = 3.0D;
     /** 找「需要被给饭」的邻居：16 格内。 */
     private static final double SEARCH_RANGE = 16.0D;
-    /** 接近超过 8 秒就放弃。 */
-    private static final int APPROACH_TIMEOUT = 160;
+    /** 接近超过 15 秒就放弃（2026-12-09：借路网绕墙可能比直线久，从 8 秒放宽）。 */
+    private static final int APPROACH_TIMEOUT = 300;
     /** 对视 40 tick（2 秒）。 */
     private static final int LOOK_TICKS = 40;
     /** 挥手间隔 10 tick。 */
     private static final int WAVE_INTERVAL = 10;
     /** 找目标的节流（每 10 tick 扫一次邻居）。 */
     private static final int SCAN_INTERVAL = 10;
-    /** 整段硬上限：对视 40 + 挥手最多 40 已经够 200 的预算，这里给接近留足余量。 */
-    private static final int MAX_TOTAL_TICKS = 240;
+    /** 整段硬上限：对视 40 + 挥手最多 40 已经够 200 的预算，这里给接近（含借路网绕墙）留足余量。 */
+    private static final int MAX_TOTAL_TICKS = 380;
     /** 分享后的心情收益：+5%（心情是 0..100，所以直接 +5）。 */
     private static final float MOOD_GAIN = 5.0F;
 
     private enum Phase { APPROACH, LOOK, WAVE, TRANSFER }
 
     private final ResidentEntity resident;
+    /** 隔墙 / 隔楼时借路网绕到对方身边（2026-12-09，主人要求社交也先找路网）。 */
+    private final PathShortcut shortcut;
+    /** 原版 moveTo 的重发节流（走不到时别每 tick 重发同一份路）。 */
+    private int moveCd;
     /** 本次社交的对方（给者 = 被给者 / 被给者 = 给者）。 */
     @Nullable
     private ResidentEntity partner;
@@ -75,6 +79,7 @@ public class ResidentSocialGoal extends Goal {
 
     public ResidentSocialGoal(ResidentEntity resident) {
         this.resident = resident;
+        this.shortcut = new PathShortcut(resident);
         this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
     }
 
@@ -129,6 +134,8 @@ public class ResidentSocialGoal extends Goal {
         this.waveSide = 0;
         this.waveRemaining = 0;
         this.waveTicks = 0;
+        this.moveCd = 0;
+        this.shortcut.reset();
         this.partner = this.pendingPartner;
         this.pendingPartner = null;
         ResidentEntity claimed = this.partner == null ? null : this.partner.socialSystem().partner();
@@ -143,7 +150,8 @@ public class ResidentSocialGoal extends Goal {
         // 正式锁定双向配对
         this.resident.socialSystem().setPartner(this.partner);
         this.partner.socialSystem().setPartner(this.resident);
-        this.phase = this.giver ? Phase.APPROACH : Phase.LOOK;
+        // 2026-12-09：双方都先「接近」对方（以前被给者一上来就是 LOOK，站在原地看着）
+        this.phase = Phase.APPROACH;
         // 浮窗 / Jade / 手册自动跟着显示「社交」（以后其他社交行为共用这个状态）
         this.resident.setWorkActivity(ResidentJobs.SOCIAL, "");
         this.partner.setWorkActivity(ResidentJobs.SOCIAL, "");
@@ -182,15 +190,21 @@ public class ResidentSocialGoal extends Goal {
             return;
         }
         this.ticks++;
-        // 对视：两人互看（被给者也在自己的 goal 里看着给者）
+        // 对视：两人互看（双方都在自己的 goal 里看着对方）
         this.resident.getLookControl().setLookAt(this.partner, 30.0F, 30.0F);
-        if (!this.giver) {
-            // 被给者：站着、看着、不干活（挥手由给者那边统一驱动）
-            this.resident.getNavigation().stop();
-            return;
-        }
         if (this.ticks > MAX_TOTAL_TICKS) {
             this.done = true;
+            return;
+        }
+        // 2026-12-09（主人：社交应该**双方都前往对方位置**）：接近阶段双方都走，
+        // 不再让「被给者」站着干看 —— 隔墙时两边一起找路，谁先到谁停下等。
+        if (this.phase == Phase.APPROACH) {
+            this.tickApproach();
+            return;
+        }
+        if (!this.giver) {
+            // 已经靠到一起：被给者站着、看着，不干活（挥手由给者那边统一驱动）
+            this.resident.getNavigation().stop();
             return;
         }
         switch (this.phase) {
@@ -204,7 +218,7 @@ public class ResidentSocialGoal extends Goal {
         }
     }
 
-    /** 接近：3 格内停；8 秒还没到就放弃。 */
+    /** 接近：3 格内停；8 秒还没到就放弃。原版走不到 / 隔墙时先借路网。 */
     private void tickApproach() {
         ResidentEntity target = this.partner;
         if (target == null) {
@@ -214,15 +228,30 @@ public class ResidentSocialGoal extends Goal {
         double distance = this.resident.distanceToSqr(target);
         if (distance <= STOP_DISTANCE * STOP_DISTANCE) {
             this.resident.getNavigation().stop();
+            this.shortcut.reset();
             this.phase = Phase.LOOK;
             this.phaseTicks = 0;
             return;
         }
         if (this.ticks > APPROACH_TIMEOUT) {
+            this.shortcut.reset();
             this.done = true;
             return;
         }
+        // 2026-12-09（主人报「两人隔着一堵墙各自贴墙，永远到不了 3 格内」）：
+        // 先问路网 —— 原版到不了目标时直接借路网绕过去（路网 goal 在社交配对期间会让路）。
+        if (this.shortcut.tick(target.blockPosition(), 1.0D)) {
+            return;
+        }
         if (this.resident.getNavigation().isDone()) {
+            // 原版走完还隔着墙：强制规划一次（比如路径被截断在墙边、canReach 却是 true 的情况）
+            if (this.shortcut.planNow(target.blockPosition())) {
+                return;
+            }
+            if (this.moveCd-- > 0) {
+                return;
+            }
+            this.moveCd = 10;
             this.resident.getNavigation().moveTo(target.getX(), target.getY(), target.getZ(), 1.0D);
         }
     }
@@ -298,6 +327,7 @@ public class ResidentSocialGoal extends Goal {
 
     @Override
     public void stop() {
+        this.shortcut.reset();
         // 不管怎么结束（完成 / 被打断 / 超时）都要解开双向配对、清掉「社交」状态
         if (this.partner != null) {
             if (this.partner.socialSystem().partner() == this.resident) {

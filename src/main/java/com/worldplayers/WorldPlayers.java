@@ -284,6 +284,27 @@ public class WorldPlayers {
             .playToServer(
                 com.worldplayers.network.PathEditPayload.TYPE,
                 com.worldplayers.network.PathEditPayload.STREAM_CODEC,
-                com.worldplayers.network.PathEditPayload::handle);
+                com.worldplayers.network.PathEditPayload::handle)
+            // 0.4 互动 HUD（R2，2026-12-11）：打开 / 状态 / 动作 / 关闭
+            .playToClient(
+                com.worldplayers.network.ResidentInteractOpenPayload.TYPE,
+                com.worldplayers.network.ResidentInteractOpenPayload.STREAM_CODEC,
+                com.worldplayers.network.ResidentInteractOpenPayload::handle)
+            .playToClient(
+                com.worldplayers.network.ResidentInteractStatePayload.TYPE,
+                com.worldplayers.network.ResidentInteractStatePayload.STREAM_CODEC,
+                com.worldplayers.network.ResidentInteractStatePayload::handle)
+            .playToServer(
+                com.worldplayers.network.ResidentInteractActionPayload.TYPE,
+                com.worldplayers.network.ResidentInteractActionPayload.STREAM_CODEC,
+                com.worldplayers.network.ResidentInteractActionPayload::handle)
+            .playToServer(
+                com.worldplayers.network.ResidentInteractClosePayload.TYPE,
+                com.worldplayers.network.ResidentInteractClosePayload.STREAM_CODEC,
+                com.worldplayers.network.ResidentInteractClosePayload::handle)
+            .playToClient(
+                com.worldplayers.network.ResidentInteractForcedClosePayload.TYPE,
+                com.worldplayers.network.ResidentInteractForcedClosePayload.STREAM_CODEC,
+                com.worldplayers.network.ResidentInteractForcedClosePayload::handle);
     }
 }

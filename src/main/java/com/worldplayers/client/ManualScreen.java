@@ -2,6 +2,7 @@ package com.worldplayers.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.worldplayers.config.WPClientConfig;
+import com.worldplayers.ui.widget.WpPaintedButton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -423,11 +424,7 @@ public class ManualScreen extends Screen {
         boolean hovered = isOverSubBack(mouseX, mouseY);
         guiGraphics.fill(x, y, x + CLOSE_SIZE, y + CLOSE_SIZE,
             hovered ? this.theme.closeHoverColor() : this.theme.closeColor());
-        int glyph = this.theme.closeGlyphColor();
-        guiGraphics.fill(x + 3, y + 5, x + 9, y + 7, glyph);
-        guiGraphics.fill(x + 3, y + 4, x + 5, y + 8, glyph);
-        guiGraphics.fill(x + 4, y + 3, x + 6, y + 5, glyph);
-        guiGraphics.fill(x + 4, y + 7, x + 6, y + 9, glyph);
+        WpPaintedButton.arrowLeft(guiGraphics, x, y, this.theme.closeGlyphColor());
     }
 
     /**
@@ -497,21 +494,7 @@ public class ManualScreen extends Screen {
                 if (!inside(pageX, pageY, PLAN_MARGIN, rowY, typeRowWidth, 20)) {
                     continue;
                 }
-                String key = switch (type) {
-                    case com.worldplayers.resident.WorkZone.TYPE_FARM ->
-                        "gui.worldplayers.zone.type.farm.tooltip";
-                    case com.worldplayers.resident.WorkZone.TYPE_MINE ->
-                        "gui.worldplayers.zone.type.mine.tooltip";
-                    case com.worldplayers.resident.WorkZone.TYPE_FILL ->
-                        "gui.worldplayers.zone.type.fill.tooltip";
-                    case com.worldplayers.resident.WorkZone.TYPE_ENTERTAINMENT ->
-                        "gui.worldplayers.zone.type.entertainment.tooltip";
-                    case com.worldplayers.resident.WorkZone.TYPE_CUSTOM ->
-                        "gui.worldplayers.zone.type.custom.tooltip";
-                    case com.worldplayers.resident.WorkZone.TYPE_FORBIDDEN ->
-                        "gui.worldplayers.zone.type.forbidden.tooltip";
-                    default -> null;
-                };
+                String key = com.worldplayers.resident.ZoneType.of(type).tooltipKey();
                 if (key != null) {
                     guiGraphics.renderTooltip(this.font, Component.translatable(key), mouseX, mouseY);
                     return;
@@ -633,14 +616,9 @@ public class ManualScreen extends Screen {
     private void renderMembersTab(GuiGraphics guiGraphics, float mouseX, float mouseY) {
         int buttonW = this.theme.pageWidth() - PLAN_MARGIN * 2;
         boolean hovered = inside(mouseX, mouseY, PLAN_MARGIN, PLAN_BUTTON_TOP, buttonW, PLAN_BUTTON_H);
-        net.minecraft.resources.ResourceLocation sprite =
-            net.minecraft.resources.ResourceLocation.withDefaultNamespace(
-                hovered ? "widget/button_highlighted" : "widget/button");
-        guiGraphics.blitSprite(sprite, PLAN_MARGIN, PLAN_BUTTON_TOP, buttonW, PLAN_BUTTON_H);
         Component label = Component.translatable("gui.worldplayers.manual.recruit");
-        guiGraphics.drawString(this.font, label,
-            PLAN_MARGIN + (buttonW - this.font.width(label)) / 2,
-            PLAN_BUTTON_TOP + (PLAN_BUTTON_H - 8) / 2, 0xFFFFFF, true);
+        WpPaintedButton.sprite(guiGraphics, this.font, PLAN_MARGIN, PLAN_BUTTON_TOP,
+            buttonW, PLAN_BUTTON_H, label, hovered);
 
         // 居民顺序羽毛（和区域页同一位置同一观感）
         this.renderFeather(guiGraphics, mouseX, mouseY, this.memberEditMode);
@@ -768,7 +746,7 @@ public class ManualScreen extends Screen {
         // ---- 成员框：当前皮肤头像 + 名字 ----
         boolean memberHover = interactive && inside(mouseX, mouseY, memberX, y, memberW, MEMBER_BOX_H);
         if (memberHover) {
-            gui.fill(memberX, y, memberX + memberW, y + MEMBER_BOX_H, 0x33FFFFFF);
+            WpPaintedButton.rowHover(gui, memberX, y, memberW, MEMBER_BOX_H);
         }
         this.drawMemberHead(gui, member, memberX + 1, y + 1, alpha);
         Component name = member.name() == null || member.name().isBlank()
@@ -784,7 +762,7 @@ public class ManualScreen extends Screen {
         com.worldplayers.resident.WorkZone job = this.jobZoneOf(member);
         boolean jobHover = interactive && job != null && inside(mouseX, mouseY, jobX, y, jobW, MEMBER_BOX_H);
         if (jobHover) {
-            gui.fill(jobX, y, jobX + jobW, y + MEMBER_BOX_H, 0x33FFFFFF);
+            WpPaintedButton.rowHover(gui, jobX, y, jobW, MEMBER_BOX_H);
         }
         if (job == null) {
             Component none = Component.translatable("gui.worldplayers.manual.member_job_none");
@@ -800,7 +778,7 @@ public class ManualScreen extends Screen {
         if (member.hasBed()) {
             boolean bedHover = interactive && inside(mouseX, mouseY, bedX, y, bedW, MEMBER_BOX_H);
             if (bedHover) {
-                gui.fill(bedX, y, bedX + bedW, y + MEMBER_BOX_H, 0x33FFFFFF);
+                WpPaintedButton.rowHover(gui, bedX, y, bedW, MEMBER_BOX_H);
             }
             gui.renderItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.RED_BED),
                 bedX + 1, y + 1);
@@ -896,14 +874,9 @@ public class ManualScreen extends Screen {
     private void renderZoneTypeList(GuiGraphics guiGraphics, float mouseX, float mouseY) {
         int buttonW = this.theme.pageWidth() - PLAN_MARGIN * 2;
         boolean hovered = inside(mouseX, mouseY, PLAN_MARGIN, PLAN_BUTTON_TOP, buttonW, PLAN_BUTTON_H);
-        net.minecraft.resources.ResourceLocation sprite =
-            net.minecraft.resources.ResourceLocation.withDefaultNamespace(
-                hovered ? "widget/button_highlighted" : "widget/button");
-        guiGraphics.blitSprite(sprite, PLAN_MARGIN, PLAN_BUTTON_TOP, buttonW, PLAN_BUTTON_H);
         Component label = Component.translatable("gui.worldplayers.manual.plan_region");
-        guiGraphics.drawString(this.font, label,
-            PLAN_MARGIN + (buttonW - this.font.width(label)) / 2,
-            PLAN_BUTTON_TOP + (PLAN_BUTTON_H - 8) / 2, 0xFFFFFF, true);
+        WpPaintedButton.sprite(guiGraphics, this.font, PLAN_MARGIN, PLAN_BUTTON_TOP,
+            buttonW, PLAN_BUTTON_H, label, hovered);
 
         this.renderFeather(guiGraphics, mouseX, mouseY, this.typeEditMode);
 
@@ -938,8 +911,7 @@ public class ManualScreen extends Screen {
                              boolean hovered, float alpha) {
         int alphaByte = (int) (Mth.clamp(alpha, 0.0F, 1.0F) * 255.0F);
         if (alpha >= 1.0F) {
-            guiGraphics.blitSprite(net.minecraft.resources.ResourceLocation.withDefaultNamespace(
-                hovered ? "widget/button_highlighted" : "widget/button"), x, y, w, 20);
+            WpPaintedButton.spriteBack(guiGraphics, x, y, w, 20, hovered);
         } else {
             guiGraphics.fill(x, y, x + w, y + 20,
                 ManualTheme.withAlpha(0xFF3C3C3C, (int) (alphaByte * 0.6F)));
@@ -1009,12 +981,13 @@ public class ManualScreen extends Screen {
         boolean boxHovered = iconHover || nameHovered;
         if (boxHovered) {
             // 整段（图标 + 名称）一起高亮 → 视觉上就是一个框
-            guiGraphics.fill(CONTENT_X - 1, y - 1, nameLeft + nameMax, y + 17, 0x33FFFFFF);
+            WpPaintedButton.rowHover(guiGraphics, CONTENT_X - 1, y - 1, nameLeft + nameMax - CONTENT_X + 1, 18);
         }
         guiGraphics.renderItem(zoneIcon(zone.type()), CONTENT_X, y);
         drawIconBorder(guiGraphics, CONTENT_X, y, 16);
         // 农田：右下角叠加「泥土 / 数量最多的作物产物」（并列最高会轮换）
-        if (com.worldplayers.resident.WorkZone.TYPE_FARM.equals(zone.type())) {
+        if (com.worldplayers.resident.ZoneType.FARM.equals(
+                com.worldplayers.resident.ZoneType.of(zone.type()))) {
             java.util.List<net.minecraft.world.item.ItemStack> badges = ZoneStore.cropBadges(zone.key());
             if (!badges.isEmpty()) {
                 net.minecraft.world.item.ItemStack badge =
@@ -1032,7 +1005,7 @@ public class ManualScreen extends Screen {
         // 坐标栏（类型左边；宽度 = 类型文字宽 ×2），字体 0.75 倍
         boolean coordHovered = inside(mouseX, mouseY, coordLeft, y - 1, coordW, 18);
         if (coordHovered) {
-            guiGraphics.fill(coordLeft, y - 1, coordLeft + coordW, y + 17, 0x33FFFFFF);
+            WpPaintedButton.rowHover(guiGraphics, coordLeft, y - 1, coordW, 18);
         }
         drawMarquee(guiGraphics, coordText(zone), coordLeft, y + 5, coordW,
             coordHovered, this.theme.inkMutedColor(), 0.75F, true);
@@ -1201,91 +1174,23 @@ public class ManualScreen extends Screen {
 
     private void drawVanillaButton(GuiGraphics guiGraphics, int x, int y, int w, int h,
                                    Component label, boolean hovered) {
-        guiGraphics.blitSprite(net.minecraft.resources.ResourceLocation.withDefaultNamespace(
-            hovered ? "widget/button_highlighted" : "widget/button"), x, y, w, h);
-        guiGraphics.drawString(this.font, label, x + (w - this.font.width(label)) / 2,
-            y + (h - 8) / 2, 0xFFFFFF, true);
+        WpPaintedButton.sprite(guiGraphics, this.font, x, y, w, h, label, hovered);
     }
 
     /** 小 ✕ 按钮（清单行尾）。 */
     private void drawSmallClose(GuiGraphics guiGraphics, int x, int y, int size, boolean hovered) {
         guiGraphics.fill(x, y, x + size, y + size,
             hovered ? this.theme.closeHoverColor() : this.theme.closeColor());
-        int glyph = this.theme.closeGlyphColor();
-        for (int i = 2; i < size - 2; i++) {
-            guiGraphics.fill(x + i, y + i, x + i + 1, y + i + 1, glyph);
-            guiGraphics.fill(x + size - 1 - i, y + i, x + size - i, y + i + 1, glyph);
-        }
+        WpPaintedButton.thinCross(guiGraphics, x, y, size, this.theme.closeGlyphColor());
     }
 
     static net.minecraft.world.item.ItemStack zoneIcon(String type) {
-        if (com.worldplayers.resident.WorkZone.TYPE_FARM.equals(type)) {
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_HOE);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_TREE_FARM.equals(type)) {
-            // 树场：橡树树苗
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.OAK_SAPLING);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_RANCH.equals(type)) {
-            // 牧场：皮革
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.LEATHER);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FISHERY.equals(type)) {
-            // 渔场：钓竿
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.FISHING_ROD);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_ENTERTAINMENT.equals(type)) {
-            // 娱乐区域（14 号文档 1.2）：唱片 cat
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.MUSIC_DISC_CAT);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_CUSTOM.equals(type)) {
-            // 自订区域（2026-11-25 主人指定）：白纸
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.PAPER);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_MINE.equals(type)) {
-            // 挖掘工程（主人 2026-11-22 指定：铁铲图标）
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FILL.equals(type)) {
-            // 填充工程（主人 2026-11-22 指定：泥土图标）
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT);
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FORBIDDEN.equals(type)) {
-            // 禁行区域：屏障方块
-            return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BARRIER);
-        }
-        return new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE_BRICKS);
+        // 图标、颜色、名称、说明都在元数据表里（supplier 懒取，类加载期不碰 registry）
+        return com.worldplayers.resident.ZoneType.of(type).icon().get();
     }
 
     static String zoneTypeKey(String type) {
-        if (com.worldplayers.resident.WorkZone.TYPE_FARM.equals(type)) {
-            return "gui.worldplayers.zone.type.farm";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_TREE_FARM.equals(type)) {
-            return "gui.worldplayers.zone.type.tree_farm";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_RANCH.equals(type)) {
-            return "gui.worldplayers.zone.type.ranch";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FISHERY.equals(type)) {
-            return "gui.worldplayers.zone.type.fishery";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_ENTERTAINMENT.equals(type)) {
-            return "gui.worldplayers.zone.type.entertainment";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_CUSTOM.equals(type)) {
-            return "gui.worldplayers.zone.type.custom";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_MINE.equals(type)) {
-            return "gui.worldplayers.zone.type.mine";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FILL.equals(type)) {
-            return "gui.worldplayers.zone.type.fill";
-        }
-        if (com.worldplayers.resident.WorkZone.TYPE_FORBIDDEN.equals(type)) {
-            return "gui.worldplayers.zone.type.forbidden";
-        }
-        return "gui.worldplayers.zone.type.road";
+        return com.worldplayers.resident.ZoneType.of(type).nameKey();
     }
 
     /** 清单里的坐标文本：工作区的第一选择点。 */
@@ -1396,7 +1301,8 @@ public class ManualScreen extends Screen {
         this.playButtonClick();
         if (this.minecraft != null && this.minecraft.player != null) {
             net.minecraft.core.BlockPos first = zone.origin();
-            Component line = com.worldplayers.resident.WorkZone.TYPE_ROAD.equals(zone.type())
+            Component line = com.worldplayers.resident.ZoneType.ROAD.equals(
+                    com.worldplayers.resident.ZoneType.of(zone.type()))
                 ? Component.translatable("chat.worldplayers.zone.locate_road",
                     zone.name(), first.getX(), first.getY(), first.getZ())
                 : Component.translatable("chat.worldplayers.zone.locate_work",
@@ -1461,11 +1367,7 @@ public class ManualScreen extends Screen {
         }
 
         guiGraphics.fill(x, y, x + TAB_W, y + TAB_H, back);
-        // 描边
-        guiGraphics.fill(x, y, x + TAB_W, y + 1, border);
-        guiGraphics.fill(x, y + TAB_H - 1, x + TAB_W, y + TAB_H, border);
-        guiGraphics.fill(x, y, x + 1, y + TAB_H, border);
-        guiGraphics.fill(x + TAB_W - 1, y, x + TAB_W, y + TAB_H, border);
+        WpPaintedButton.border(guiGraphics, x, y, TAB_W, TAB_H, border);
 
         // 图标
         if (alpha < 1.0F) {
@@ -1495,11 +1397,7 @@ public class ManualScreen extends Screen {
 
     private void drawEmptySlot(GuiGraphics guiGraphics, int x, int y, int w, int h) {
         guiGraphics.fill(x, y, x + w, y + h, this.theme.slotEmptyBackColor());
-        int border = this.theme.slotEmptyBorderColor();
-        guiGraphics.fill(x, y, x + w, y + 1, border);
-        guiGraphics.fill(x, y + h - 1, x + w, y + h, border);
-        guiGraphics.fill(x, y, x + 1, y + h, border);
-        guiGraphics.fill(x + w - 1, y, x + w, y + h, border);
+        WpPaintedButton.border(guiGraphics, x, y, w, h, this.theme.slotEmptyBorderColor());
     }
 
     private void drawCheckbox(GuiGraphics guiGraphics, int x, int y, boolean checked) {

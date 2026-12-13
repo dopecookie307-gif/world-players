@@ -556,7 +556,7 @@ final class RanchWork {
         }
         // 动物会动：每 20 tick 重新寻路到它当前的位置
         if (this.resident.getNavigation().isDone() || this.resident.tickCount % 20 == 0) {
-            BlockPos spot = this.owner.findStandSpotNear(level, zone, animal.blockPosition());
+            BlockPos spot = ResidentWorkGoal.findStandSpotNear(level, zone, animal.blockPosition());
             if (spot == null) {
                 return false;
             }

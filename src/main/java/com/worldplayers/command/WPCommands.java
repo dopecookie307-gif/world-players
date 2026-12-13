@@ -119,6 +119,9 @@ public final class WPCommands {
     /**
      * 现场诊断（2026-11-23 加）：32 格内每个居民一行——位置 / 工作 / 活动 / 日程阶段 / 寻路状态 /
      * 当前真正在跑的 AI goal。用来抓「员工在工作区里抽搐 / 被弹出去」到底是谁在抢 MOVE。
+     *
+     * <p>2026-12-12 主人要的：结果底部加一行**绿色可点击文字**，点一下把这次输出的整段文本
+     * 复制到系统剪贴板（原版 `ClickEvent.CopyToClipboard`），方便直接把现场贴回来。</p>
      */
     private static int diagnoseResidents(CommandContext<CommandSourceStack> ctx) {
         if (!(ctx.getSource().getEntity() instanceof Player player)) {
@@ -131,6 +134,7 @@ public final class WPCommands {
             ctx.getSource().sendFailure(Component.translatable("command.worldplayers.mood.not_found"));
             return 0;
         }
+        java.util.List<String> lines = new java.util.ArrayList<>(residents.size());
         for (ResidentEntity resident : residents) {
             StringBuilder line = new StringBuilder();
             line.append(resident.getName().getString())
@@ -146,11 +150,73 @@ public final class WPCommands {
                 line.append(" pathEnd=").append(path.getEndNode().asBlockPos().toShortString());
             }
             line.append(" goals=").append(runningGoals(resident));
+            // 2026-12-12 U0：救援兜底用没用力（rescue=n/2 since=卡了多久）
+            String rescue = com.worldplayers.domain.service.PathRescue.describe(resident);
+            if (!rescue.isEmpty()) {
+                line.append(" ").append(rescue);
+            }
+            // 2026-12-12 T1：正在跑的寻路 / 工作 goal 一行细节（route / 节点 / 距离 / 卡住 / 兜底状态）
+            String routeDiag = routeDiag(resident);
+            if (!routeDiag.isEmpty()) {
+                line.append(" [").append(routeDiag).append(']');
+            }
             String text = line.toString();
             WorldPlayers.LOGGER.info("[diag] {}", text);
+            lines.add(text);
+        }
+        // 逐行发（保持原来的聊天观感）
+        for (String text : lines) {
             ctx.getSource().sendSuccess(() -> Component.literal(text), false);
         }
+        // 最后一行：绿色可点击 → 整段复制进剪贴板（2026-12-12 主人要的）
+        String report = String.join("\n", lines);
+        ctx.getSource().sendSuccess(() -> Component
+            .translatable("command.worldplayers.diag.copy", lines.size())
+            .withStyle(style -> style
+                .withColor(net.minecraft.ChatFormatting.GREEN)
+                .withClickEvent(new net.minecraft.network.chat.ClickEvent(
+                    net.minecraft.network.chat.ClickEvent.Action.COPY_TO_CLIPBOARD, report))
+                .withHoverEvent(new net.minecraft.network.chat.HoverEvent(
+                    net.minecraft.network.chat.HoverEvent.Action.SHOW_TEXT,
+                    Component.translatable("command.worldplayers.diag.copy.hover")))), false);
         return residents.size();
+    }
+
+    /**
+     * 正在跑的寻路 / 工作 goal 的细节（2026-12-12 T1）。
+     *
+     * <p>卡在门框 / 贴墙时，光看 `goals=` 只知道谁在跑，看不出「卡在哪一步」；
+     * 这里把路网 goal 的当前节点 / 距离 / 重试 / 放弃状态，和工作 goal 的落脚点 / 进区兜底状态一起打出来。</p>
+     */
+    private static String routeDiag(ResidentEntity resident) {
+        StringBuilder out = new StringBuilder();
+        try {
+            java.lang.reflect.Field field = net.minecraft.world.entity.ai.goal.GoalSelector.class
+                .getDeclaredField("availableGoals");
+            field.setAccessible(true);
+            java.util.Collection<?> goals = (java.util.Collection<?>) field.get(resident.goalSelector);
+            for (Object entry : goals) {
+                net.minecraft.world.entity.ai.goal.WrappedGoal wrapped =
+                    (net.minecraft.world.entity.ai.goal.WrappedGoal) entry;
+                if (!wrapped.isRunning()) {
+                    continue;
+                }
+                if (wrapped.getGoal() instanceof com.worldplayers.resident.ai.ResidentPathNetGoal path) {
+                    if (out.length() > 0) {
+                        out.append(' ');
+                    }
+                    out.append(path.diagnose());
+                } else if (wrapped.getGoal() instanceof com.worldplayers.resident.ai.ResidentWorkGoal work) {
+                    if (out.length() > 0) {
+                        out.append(' ');
+                    }
+                    out.append(work.diagnose());
+                }
+            }
+        } catch (Throwable ignored) {
+            return "";
+        }
+        return out.toString();
     }
 
     /** 反射读 GoalSelector：列出所有正在运行的 goal（类名@优先级）。 */

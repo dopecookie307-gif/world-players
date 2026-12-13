@@ -221,12 +221,12 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
 
     /** 是不是树场（工作内容是砍树 / 种树）。 */
     public boolean isTreeFarm() {
-        return TYPE_TREE_FARM.equals(this.type);
+        return ZoneType.TREE_FARM.equals(ZoneType.of(this.type));
     }
 
     /** 是不是牧场（v0.3.0：剪毛 / 繁殖 / 屠宰）。 */
     public boolean isRanch() {
-        return TYPE_RANCH.equals(this.type);
+        return ZoneType.RANCH.equals(ZoneType.of(this.type));
     }
 
     /**
@@ -234,7 +234,7 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
      * 框里只标「居民站哪」，水在框外 4.5 格内找。
      */
     public boolean isFishery() {
-        return TYPE_FISHERY.equals(this.type);
+        return ZoneType.FISHERY.equals(ZoneType.of(this.type));
     }
 
     /**
@@ -243,7 +243,7 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
      * <p>UI 画格子数、服务端整流员工列表都用这一个口径，别再各写一套。</p>
      */
     public int employeeSlots() {
-        return this.isFishery() ? 1 : MAX_EMPLOYEES;
+        return ZoneType.of(this.type).employeeSlots();
     }
 
     /** 牧场养的动物种类（旧存档 / 非法 id → 牛）。 */
@@ -253,22 +253,22 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
 
     /** 是不是娱乐区域（2026-11-22：自由时间来这儿恢复心情）。 */
     public boolean isEntertainment() {
-        return TYPE_ENTERTAINMENT.equals(this.type);
+        return ZoneType.ENTERTAINMENT.equals(ZoneType.of(this.type));
     }
 
     /** 是不是自订区域（2026-11-25：没有工作内容，只在区域里游荡 + 显示自定义状态）。 */
     public boolean isCustom() {
-        return TYPE_CUSTOM.equals(this.type);
+        return ZoneType.CUSTOM.equals(ZoneType.of(this.type));
     }
 
     /** 是不是挖掘工程。 */
     public boolean isMine() {
-        return TYPE_MINE.equals(this.type);
+        return ZoneType.MINE.equals(ZoneType.of(this.type));
     }
 
     /** 是不是填充工程。 */
     public boolean isFill() {
-        return TYPE_FILL.equals(this.type);
+        return ZoneType.FILL.equals(ZoneType.of(this.type));
     }
 
     /** 是不是工程型区域（挖掘 / 填充）：员工站在区域外干活。 */
@@ -424,6 +424,33 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
     }
 
     /**
+     * 实体到区域包围盒的**水平距离**（站在区域正上方 / 正下方时为 0，区域内也是 0）。
+     *
+     * <p>工程区的员工本来就站在区域外面干活，判断「到没到岗」不能用 {@link #inWorkRangeBody}；
+     * 用「到包围盒的水平距离 ≤ 外圈格数」更贴近实际。</p>
+     */
+    public double horizontalDistanceTo(net.minecraft.world.entity.Entity entity) {
+        double dx = Math.max(0.0D, Math.max(this.min.getX() - entity.getX(),
+            entity.getX() - (this.max.getX() + 1.0D)));
+        double dz = Math.max(0.0D, Math.max(this.min.getZ() - entity.getZ(),
+            entity.getZ() - (this.max.getZ() + 1.0D)));
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /**
+     * 实体是不是**站在区域顶面上**（脚刚好在 max.y+1、水平投影落在区域内）。
+     *
+     * <p>工程区是危险施工区：站在区域里、或踩在区域顶面都算「踩进施工区」，
+     * 工作 goal 会把员工先送出去（2026-12-12 主人实测）。</p>
+     */
+    public boolean isOnTopOf(net.minecraft.world.entity.Entity entity) {
+        double top = this.max.getY() + 1.0D;
+        return Math.abs(entity.getY() - top) < 0.3D
+            && entity.getX() >= this.min.getX() && entity.getX() <= this.max.getX() + 1.0D
+            && entity.getZ() >= this.min.getZ() && entity.getZ() <= this.max.getZ() + 1.0D;
+    }
+
+    /**
      * 树场允许的「站立 / 通勤范围」外扩（格）。
      *
      * <p>2026-11-23 主人要求：树场被树叶 / 树苗占满时，居民站到**区域外几格**也能待着。
@@ -436,7 +463,7 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
 
     /** 这个区域算「站立 / 通勤范围」时允许外扩多少格。 */
     public int workMargin() {
-        return this.isTreeFarm() ? TREE_FARM_MARGIN : 0;
+        return ZoneType.of(this.type).workMargin();
     }
 
     /** 这个方块在不在「站立 / 通勤范围」里（树场外扩 {@link #workMargin()} 格）。 */
@@ -458,18 +485,17 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
      * 栅栏门归属判断（2026-11-23 主人新规则）也用它：只有「有员工的工作区域」才限制门。
      */
     public boolean hasEmployeeSlots() {
-        return !TYPE_ROAD.equals(this.type) && !TYPE_FORBIDDEN.equals(this.type)
-            && !this.isEntertainment();
+        return ZoneType.of(this.type).deployable();
     }
 
     /**
      * 统一的类型顺序（界面用）。
      *
      * <p>主人 2026-11-22 定：**道路第一，挖掘第二，填充第三**，禁行区域永远在最底下。
-     * （12 号规格速查表写的是「放在渔场后面」，以主人当面的说法为准。）</p>
+     * （12 号规格速查表写的是「放在渔场后面」，以主人当面的说法为准。）
+     * 顺序由 {@link ZoneType} 注册表的登记顺序决定，加类型只改那一张表。</p>
      */
     public static java.util.List<String> types() {
-        return java.util.List.of(TYPE_ROAD, TYPE_MINE, TYPE_FILL, TYPE_FARM, TYPE_TREE_FARM,
-            TYPE_RANCH, TYPE_FISHERY, TYPE_ENTERTAINMENT, TYPE_CUSTOM, TYPE_FORBIDDEN);
+        return ZoneType.ids();
     }
 }

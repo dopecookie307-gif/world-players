@@ -31,8 +31,10 @@ import net.minecraft.world.level.pathfinder.Path;
  * 由日程重新计时（1 分钟后再考虑）。</p>
  */
 public class ResidentEntertainmentGoal extends Goal {
-    /** 娱乐时长：5 分钟（14 号文档 2.4）。 */
-    private static final int DURATION_TICKS = 20 * 60 * 5;
+    /** 一次娱乐逗留多久（tick，走服务端配置 `entertainmentDurationTicks`；默认 5 分钟，14 号文档 2.4）。 */
+    private static int durationTicks() {
+        return com.worldplayers.config.WPServerConfig.entertainmentDurationTicks();
+    }
     /** 心情收益间隔：10 秒 +0.5%（14 号文档 4.2）。 */
     private static final int MOOD_INTERVAL = 20 * 10;
     private static final float MOOD_GAIN = 0.5F;
@@ -195,8 +197,8 @@ public class ResidentEntertainmentGoal extends Goal {
         if (WorkZoneData.get(level).findByKey(this.zone.key()) == null) {
             return false;
         }
-        // 只有 5 分钟到才结束（心情满了也不提前走，14 号文档 2.7）
-        return this.phase != Phase.ENTERTAIN || ++this.entertainTicks <= DURATION_TICKS;
+        // 只有时长到才结束（心情满了也不提前走，14 号文档 2.7；时长走配置）
+        return this.phase != Phase.ENTERTAIN || ++this.entertainTicks <= durationTicks();
     }
 
     @Override

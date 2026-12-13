@@ -4,6 +4,7 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.worldplayers.network.ResidentListPayload;
 import com.worldplayers.network.ZoneEmployeesPayload;
 import com.worldplayers.resident.WorkZone;
+import com.worldplayers.ui.widget.WpPaintedButton;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphics;
@@ -246,7 +247,8 @@ public class WorkZoneDetailScreen extends Screen {
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
         // 员工列表一变动，区域列表会刷新并把作物统计清掉 → 这里持续补扫（内部 500ms 节流）
-        if (WorkZone.TYPE_FARM.equals(this.zone.type())) {
+        if (com.worldplayers.resident.ZoneType.FARM.equals(
+                com.worldplayers.resident.ZoneType.of(this.zone.type()))) {
             ZoneStore.refreshCrops();
         }
         gui.fill(0, 0, this.width, this.height, 0x99000000);
@@ -308,7 +310,8 @@ public class WorkZoneDetailScreen extends Screen {
         int x = this.pageLeft + 12;
         gui.renderItem(ManualScreen.zoneIcon(this.zone.type()), x, y - 4);
         ManualScreen.drawIconBorderStatic(gui, this.theme, x, y - 4, 16);
-        if (WorkZone.TYPE_FARM.equals(this.zone.type())) {
+        if (com.worldplayers.resident.ZoneType.FARM.equals(
+                com.worldplayers.resident.ZoneType.of(this.zone.type()))) {
             List<net.minecraft.world.item.ItemStack> badges = ZoneStore.cropBadges(this.zone.key());
             if (!badges.isEmpty()) {
                 net.minecraft.world.item.ItemStack badge =
@@ -347,7 +350,8 @@ public class WorkZoneDetailScreen extends Screen {
     // ------------------------------------------------------------------
 
     private List<ZoneStore.CropLine> crops() {
-        return WorkZone.TYPE_FARM.equals(this.zone.type())
+        return com.worldplayers.resident.ZoneType.FARM.equals(
+                com.worldplayers.resident.ZoneType.of(this.zone.type()))
             ? ZoneStore.cropStats(this.zone.key()) : List.of();
     }
 
@@ -404,12 +408,9 @@ public class WorkZoneDetailScreen extends Screen {
         return Math.max(14, this.descEditor.height(this.font, descriptionWidth() - 4) + 4);
     }
 
-    /** 道路 / 禁行 / 娱乐区域没有员工；其它类型（农田等）正常显示。 */
+    /** 道路 / 禁行 / 娱乐区域没有员工；其它类型（农田等）正常显示（元数据表 deployable）。 */
     private boolean showEmployees() {
-        return !WorkZone.TYPE_ROAD.equals(this.zone.type())
-            && !WorkZone.TYPE_FORBIDDEN.equals(this.zone.type())
-            // 娱乐区域没有员工栏（14 号文档 1.7），原来员工栏的位置放简介
-            && !this.zone.isEntertainment();
+        return this.zone.hasEmployeeSlots();
     }
 
     private void renderContent(GuiGraphics gui, int mouseX, int mouseY) {
@@ -450,7 +451,7 @@ public class WorkZoneDetailScreen extends Screen {
             if (this.employees.size() < this.staffSlots()) {
                 int addW = this.theme.pageWidth() - 24;
                 boolean hover = inside(mouseX, mouseY, x, y, addW, ADD_BTN_H);
-                gui.fill(x, y, x + addW, y + ADD_BTN_H, hover ? 0x44FFFFFF : 0x22FFFFFF);
+                WpPaintedButton.box(gui, x, y, addW, ADD_BTN_H, hover);
                 this.drawBorder(gui, x, y, addW, ADD_BTN_H, this.theme.inkMutedColor());
                 Component label = Component.translatable("gui.worldplayers.zone.employee_add");
                 this.drawScaled(gui, label, x + (addW - Math.round(this.font.width(label) * 0.8F)) / 2,
@@ -541,7 +542,7 @@ public class WorkZoneDetailScreen extends Screen {
         int boxX = x + 62;
         int boxW = this.theme.pageWidth() - 24 - 62;
         boolean hover = inside(mouseX, mouseY, boxX, y, boxW, 14);
-        gui.fill(boxX, y, boxX + boxW, y + 14, hover ? 0x44FFFFFF : 0x22FFFFFF);
+        WpPaintedButton.box(gui, boxX, y, boxW, 14, hover);
         this.drawBorder(gui, boxX, y, boxW, 14, this.theme.inkMutedColor());
         int textX = boxX + 4;
         if (icon != null && !icon.isEmpty()) {
@@ -638,16 +639,10 @@ public class WorkZoneDetailScreen extends Screen {
     private void drawCheckBox(GuiGraphics gui, int x, int y, boolean checked,
                               double mouseX, double mouseY) {
         boolean hover = inside(mouseX, mouseY, x, y, PROJECT_BTN, PROJECT_BTN);
-        gui.fill(x, y, x + PROJECT_BTN, y + PROJECT_BTN, hover ? 0x44FFFFFF : 0x22FFFFFF);
+        WpPaintedButton.box(gui, x, y, PROJECT_BTN, PROJECT_BTN, hover);
         this.drawBorder(gui, x, y, PROJECT_BTN, PROJECT_BTN, this.theme.inkMutedColor());
         if (checked) {
-            int color = 0xFF2FA83C;
-            for (int i = 0; i < 5; i++) {
-                gui.fill(x + 3 + i, y + 8 + i, x + 4 + i, y + 9 + i, color);
-            }
-            for (int i = 0; i < 7; i++) {
-                gui.fill(x + 6 + i, y + 10 - i, x + 7 + i, y + 11 - i, color);
-            }
+            WpPaintedButton.tick(gui, x, y, WpPaintedButton.CHECK_COLOR);
         }
     }
 
@@ -667,7 +662,7 @@ public class WorkZoneDetailScreen extends Screen {
             boolean hover = inside(mouseX, mouseY, x, rowY, w, 12);
             boolean selected = type.id().equals(this.animalType);
             if (hover && !selected) {
-                gui.fill(x, rowY, x + w, rowY + 12, 0x33FFFFFF);
+                WpPaintedButton.rowHover(gui, x, rowY, w, 12);
             }
             gui.drawString(this.font, type.displayName(), x + 4, rowY + 2,
                 selected ? 0xFFFFD24A : 0xFFFFFF, false);
@@ -794,21 +789,12 @@ public class WorkZoneDetailScreen extends Screen {
     private boolean drawProjectButton(GuiGraphics gui, int x, int y, boolean check,
                                       double mouseX, double mouseY) {
         boolean hover = inside(mouseX, mouseY, x, y, PROJECT_BTN, PROJECT_BTN);
-        gui.fill(x, y, x + PROJECT_BTN, y + PROJECT_BTN, hover ? 0x44FFFFFF : 0x22FFFFFF);
+        WpPaintedButton.box(gui, x, y, PROJECT_BTN, PROJECT_BTN, hover);
         this.drawBorder(gui, x, y, PROJECT_BTN, PROJECT_BTN, this.theme.inkMutedColor());
-        int glyph = check ? (hover ? 0xFF2FA83C : this.theme.inkColor()) : 0xFF9A3A3A;
         if (check) {
-            for (int i = 0; i < 5; i++) {
-                gui.fill(x + 3 + i, y + 8 + i, x + 4 + i, y + 9 + i, glyph);
-            }
-            for (int i = 0; i < 7; i++) {
-                gui.fill(x + 6 + i, y + 10 - i, x + 7 + i, y + 11 - i, glyph);
-            }
+            WpPaintedButton.tick(gui, x, y, hover ? WpPaintedButton.CHECK_COLOR : this.theme.inkColor());
         } else {
-            for (int i = 0; i < 8; i++) {
-                gui.fill(x + 3 + i, y + 3 + i, x + 4 + i, y + 4 + i, glyph);
-                gui.fill(x + PROJECT_BTN - 4 - i, y + 3 + i, x + PROJECT_BTN - 3 - i, y + 4 + i, glyph);
-            }
+            WpPaintedButton.cross14(gui, x, y, WpPaintedButton.CROSS_COLOR);
         }
         return hover;
     }
@@ -829,7 +815,7 @@ public class WorkZoneDetailScreen extends Screen {
             boolean hover = inside(mouseX, mouseY, x, rowY, w, 12);
             boolean selected = species.id().equals(this.treeSpecies);
             if (hover && !selected) {
-                gui.fill(x, rowY, x + w, rowY + 12, 0x33FFFFFF);
+                WpPaintedButton.rowHover(gui, x, rowY, w, 12);
             }
             this.drawSmallItem(gui, species.icon(), x + 2, rowY - 1);
             gui.drawString(this.font,
@@ -954,7 +940,7 @@ public class WorkZoneDetailScreen extends Screen {
         gui.drawString(this.font, label, x, y + 3, this.theme.inkColor(), false);
         int boxX = x + this.font.width(label) + 4;
         boolean hover = inside(mouseX, mouseY, boxX, y, EMP_BOX_W, EMP_BOX_H);
-        gui.fill(boxX, y, boxX + EMP_BOX_W, y + EMP_BOX_H, hover ? 0x44FFFFFF : 0x22FFFFFF);
+        WpPaintedButton.box(gui, boxX, y, EMP_BOX_W, EMP_BOX_H, hover);
         this.drawBorder(gui, boxX, y, EMP_BOX_W, EMP_BOX_H, this.theme.inkMutedColor());
 
         String id = this.employees.get(index);
@@ -1054,7 +1040,7 @@ public class WorkZoneDetailScreen extends Screen {
         // 第一行：「无」= 清空这个员工栏
         boolean noneHover = inside(mouseX, mouseY, x, rowY, w, 12);
         if (noneHover) {
-            gui.fill(x, rowY, x + w, rowY + 12, 0x33FFFFFF);
+            WpPaintedButton.rowHover(gui, x, rowY, w, 12);
         }
         gui.drawString(this.font, Component.translatable("gui.worldplayers.zone.employee_none"),
             x + 4, rowY + 2, 0xFFFFFF, false);
@@ -1075,7 +1061,7 @@ public class WorkZoneDetailScreen extends Screen {
                 gui.fill(x, rowY, x + w - scrollbarW, rowY + 12, 0xFF3A3A3A);
                 this.drawBorder(gui, x, rowY, w - scrollbarW, 12, 0xFF000000);
             } else if (hover) {
-                gui.fill(x, rowY, x + w - scrollbarW, rowY + 12, 0x33FFFFFF);
+                WpPaintedButton.rowHover(gui, x, rowY, w - scrollbarW, 12);
             }
             float alphaColor = taken ? 0xFF777777 : 0xFFFFFFFF;
             gui.blit(ClientSkins.skin(member.skin()).texture(), x + 3, rowY + 1, 10, 10,
@@ -1137,10 +1123,7 @@ public class WorkZoneDetailScreen extends Screen {
     }
 
     private void drawButton(GuiGraphics gui, int x, int y, int w, int h, Component label, boolean hover) {
-        gui.blitSprite(net.minecraft.resources.ResourceLocation.withDefaultNamespace(
-            hover ? "widget/button_highlighted" : "widget/button"), x, y, w, h);
-        gui.drawString(this.font, label, x + (w - this.font.width(label)) / 2, y + (h - 8) / 2,
-            0xFFFFFF, true);
+        WpPaintedButton.sprite(gui, this.font, x, y, w, h, label, hover);
     }
 
     // ------------------------------------------------------------------
@@ -1501,10 +1484,7 @@ public class WorkZoneDetailScreen extends Screen {
     }
 
     private void drawBorder(GuiGraphics gui, int x, int y, int w, int h, int color) {
-        gui.fill(x, y, x + w, y + 1, color);
-        gui.fill(x, y + h - 1, x + w, y + h, color);
-        gui.fill(x, y, x + 1, y + h, color);
-        gui.fill(x + w - 1, y, x + w, y + h, color);
+        WpPaintedButton.border(gui, x, y, w, h, color);
     }
 
     private int backX() {
@@ -1532,11 +1512,7 @@ public class WorkZoneDetailScreen extends Screen {
         boolean hovered = isOverBack(mouseX, mouseY);
         gui.fill(x, y, x + CLOSE_SIZE, y + CLOSE_SIZE,
             hovered ? this.theme.closeHoverColor() : this.theme.closeColor());
-        int glyph = this.theme.closeGlyphColor();
-        gui.fill(x + 3, y + 5, x + 9, y + 7, glyph);
-        gui.fill(x + 3, y + 4, x + 5, y + 8, glyph);
-        gui.fill(x + 4, y + 3, x + 6, y + 5, glyph);
-        gui.fill(x + 4, y + 7, x + 6, y + 9, glyph);
+        WpPaintedButton.arrowLeft(gui, x, y, this.theme.closeGlyphColor());
     }
 
     /** 右上角 ✕：关掉详情页 + 手册，回世界。 */
@@ -1546,11 +1522,7 @@ public class WorkZoneDetailScreen extends Screen {
         boolean hovered = isOverClose(mouseX, mouseY);
         gui.fill(x, y, x + CLOSE_SIZE, y + CLOSE_SIZE,
             hovered ? this.theme.closeHoverColor() : this.theme.closeColor());
-        int glyph = this.theme.closeGlyphColor();
-        for (int i = 2; i < CLOSE_SIZE - 2; i++) {
-            gui.fill(x + i, y + i, x + i + 1, y + i + 1, glyph);
-            gui.fill(x + CLOSE_SIZE - 1 - i, y + i, x + CLOSE_SIZE - i, y + i + 1, glyph);
-        }
+        WpPaintedButton.thinCross(gui, x, y, CLOSE_SIZE, this.theme.closeGlyphColor());
     }
 
     @Override

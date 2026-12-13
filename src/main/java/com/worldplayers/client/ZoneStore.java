@@ -118,7 +118,8 @@ public final class ZoneStore {
             return;
         }
         for (WorkZone zone : zones) {
-            if (!WorkZone.TYPE_FARM.equals(zone.type())) {
+            if (!com.worldplayers.resident.ZoneType.FARM.equals(
+                    com.worldplayers.resident.ZoneType.of(zone.type()))) {
                 continue;
             }
             CROP_BADGES.put(zone.key(), countCrops(minecraft, zone));

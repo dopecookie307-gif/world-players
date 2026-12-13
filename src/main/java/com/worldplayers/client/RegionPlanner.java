@@ -510,27 +510,9 @@ public final class RegionPlanner {
         }
     }
 
-    /** 各类型区域的颜色（以后新增类型在这里加一行）。 */
+    /** 各类型区域的颜色（元数据表；未知类型兜底 0x55FF55）。 */
     public static int zoneColor(String type) {
-        if (WorkZone.TYPE_FARM.equals(type)
-                || WorkZone.TYPE_TREE_FARM.equals(type)
-                || WorkZone.TYPE_RANCH.equals(type)
-                || WorkZone.TYPE_FISHERY.equals(type)) {
-            return 0xFFA44A; // 工作区域（农田 / 树场 / 牧场 / 渔场）：橘色
-        }
-        if (WorkZone.TYPE_FORBIDDEN.equals(type)) {
-            return 0xFF4444; // 禁行区域：红色
-        }
-        if (WorkZone.TYPE_ENTERTAINMENT.equals(type)) {
-            return 0xAA00AA; // 娱乐区域（14 号文档 1.3）：#AA00AA 紫
-        }
-        if (WorkZone.TYPE_CUSTOM.equals(type)) {
-            return 0xFFF6E0; // 自订区域（2026-11-25）：白纸色
-        }
-        if (WorkZone.TYPE_MINE.equals(type) || WorkZone.TYPE_FILL.equals(type)) {
-            return 0x55FF55; // 工程区域（挖掘 / 填充）：绿色（规格 3.1）
-        }
-        return 0x55FF55; // 道路：绿色
+        return com.worldplayers.resident.ZoneType.of(type).color();
     }
 
     /**
@@ -538,18 +520,21 @@ public final class RegionPlanner {
      * 挖掘 / 填充 →「建筑蓝图」，其它（农田等）→「工作区域」（主人 2026-11-20 / 2026-11-23）。
      */
     private static boolean zoneVisible(WorkZone zone, boolean showRoads, boolean showWorkArea) {
-        if (WorkZone.TYPE_FORBIDDEN.equals(zone.type())) {
+        com.worldplayers.resident.ZoneType meta =
+            com.worldplayers.resident.ZoneType.of(zone.type());
+        if (com.worldplayers.resident.ZoneType.FORBIDDEN.equals(meta)) {
             return WPClientConfig.showForbidden();
         }
         // 娱乐区域有独立勾选（默认开），不跟「工作区域」走（14 号文档 1.4）
-        if (WorkZone.TYPE_ENTERTAINMENT.equals(zone.type())) {
+        if (com.worldplayers.resident.ZoneType.ENTERTAINMENT.equals(meta)) {
             return WPClientConfig.showEntertainment();
         }
         // 工程区（挖掘 / 填充）＝「建筑蓝图」（2026-11-23）
-        if (WorkZone.TYPE_MINE.equals(zone.type()) || WorkZone.TYPE_FILL.equals(zone.type())) {
+        if (com.worldplayers.resident.ZoneType.MINE.equals(meta)
+                || com.worldplayers.resident.ZoneType.FILL.equals(meta)) {
             return WPClientConfig.showBuildingProject();
         }
-        return WorkZone.TYPE_ROAD.equals(zone.type()) ? showRoads : showWorkArea;
+        return com.worldplayers.resident.ZoneType.ROAD.equals(meta) ? showRoads : showWorkArea;
     }
 
     /**

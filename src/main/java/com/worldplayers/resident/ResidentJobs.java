@@ -109,34 +109,12 @@ public final class ResidentJobs {
     public static final String SUPPLY = "supply";
     public static final String STOCK = "stock";
 
-    /** 按工作区类型给一个工作状态 id（以后加新类型在这里加一行）。 */
+    /**
+     * 按工作区类型给一个工作状态 id（元数据表 {@link ZoneType#jobId()}；未知类型 / 旧存档 → 农田）。
+     */
     public static String workJobFor(String zoneType) {
-        if (WorkZone.TYPE_FARM.equals(zoneType)) {
-            return FARMING;
-        }
-        if (WorkZone.TYPE_ROAD.equals(zoneType)) {
-            return ROADWORK;
-        }
-        if (WorkZone.TYPE_TREE_FARM.equals(zoneType)) {
-            return LUMBER;
-        }
-        if (WorkZone.TYPE_RANCH.equals(zoneType)) {
-            return RANCHING;
-        }
-        if (WorkZone.TYPE_FISHERY.equals(zoneType)) {
-            return FISHING;
-        }
-        if (WorkZone.TYPE_MINE.equals(zoneType)) {
-            return MINER;
-        }
-        if (WorkZone.TYPE_FILL.equals(zoneType)) {
-            return FILLER;
-        }
-        if (WorkZone.TYPE_CUSTOM.equals(zoneType)) {
-            // 自订区域没有固定工作内容；真实显示的文字由工作 goal 用 literal(...) 写进去
-            return CUSTOM;
-        }
-        return FARMING;
+        String jobId = ZoneType.of(zoneType).jobId();
+        return jobId != null ? jobId : FARMING;
     }
 
     /** key 是状态 id（进 NBT），value 是语言键。 */

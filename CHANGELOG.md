@@ -2,6 +2,207 @@
 
 All notable changes to World Players. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.2] — 2026-12-13
+
+### 新增
+
+- 工作效率速率：服务端配置 `workSpeedMultiplier`，默认 1.0，范围 0.1~20。
+- 填充工程的方块搜索支持中文名 / 拼音（JEC）/ 英文名 / id，搜索结果按字数匹配度排序。
+- 路网：用路径笔画出路径点与锚点，居民会沿你画的路走（上下楼、跨桥都认），迷路时自动朝目标传送一小段。
+- 自由活动的游荡优先沿道路：居民会先走去 **32 格内最近的道路区域**，然后只在这条道路里闲逛；
+  附近没有道路区域时，照旧在原地附近自由游荡。
+
+### 修复
+
+- 车万女仆不再把居民当攻击目标。
+
+### Added
+
+- Work speed multiplier: server config `workSpeedMultiplier`, default 1.0, range 0.1–20.
+- Fill-block search accepts Chinese names / pinyin (JEC) / English names / ids, ranked by character
+  match percentage.
+- Path network: draw path points and anchors with the path brush; residents follow the routes you draw
+  (including stairs and bridges), and hop a short distance toward the goal when stuck.
+- Free-time strolling now prefers roads: residents walk to the **nearest road area within 32 blocks** and
+  wander only along that road. With no road area nearby they wander around their current spot as before.
+
+### Fixed
+
+- Touhou Little Maid no longer targets residents.
+
+## [0.3.2.alpha22] — 2026-12-12
+
+Internal refactor only — **no player-visible change**. (alpha10–21 were iterative fixes tracked in the
+project's internal tech log; this entry opens the code-cleanup pass.)
+
+### Changed
+
+- Added `ui/widget/WpPaintedButton`: a transitional helper owning the hand-painted button primitives
+  (box / row highlight / border / tick / cross / back arrow / vanilla sprite button) used by the manual,
+  work-zone detail and resident screens. About 20 call sites now go through it; every drawing parameter
+  is byte-for-byte identical to the old inline code, so nothing moves on screen.
+
+### Fixed
+
+- Carries the alpha21 fix: residents implement `Npc`, so Touhou Little Maid no longer targets them.
+
+## [0.3.2.alpha9] — 2026-12-11
+
+Interaction HUD fixes, chat test lines, and configurable schedule durations.
+
+### Fixed
+
+- **Free time now really enters the free phase** (it used to only switch the mode, leaving the work timer
+  running). Works from any mode, including Follow / Stand.
+- **Tooltips now show for disabled buttons** ("no job" / "no bed") and for the pressed Work button
+  (hover was using `isMouseOver()`, which ignored inactive widgets; now it uses plain geometry).
+- **Assign bed now really opens the bed-binding mode** and closes the HUD.
+- The right column is pinned to the right edge of the screen.
+- The HUD header no longer shows the wandering state, countdown or has-work / has-bed flags; it shows
+  **Workplace: <zone name>** instead.
+
+### Added
+
+- **Chat button is enabled**: it says one of five test lines through the existing chat channel.
+- **Server config**: `workDurationTicks` and `freeWorkDurationTicks` (1–30 minutes each, default 10,
+  unit = ticks, range 1200–36000). A resident without a job still gets **work + free** as free time.
+
+## [0.3.2.alpha8] — 2026-12-11
+
+Interaction HUD, step 3: the two-column button layout, plus the new path-brush texture.
+
+### Added
+
+- The transparent HUD now shows the real buttons: left column **Follow / Stand / Work / Free time /
+  Go rest**, right column **Chat / Inventory / (while homeless) Assign bed**.
+- The button for the current state is shown "pressed" (vanilla disabled sprite + bright label):
+  Work while in the work phase, Free time while in the free phase, Follow / Stand while in that mode.
+  Hovering shows the live countdown ("Work time: 09:59"), which keeps ticking while the HUD is open.
+- Buttons that cannot be used are greyed out with the reason (no job / no bed).
+- Assign bed only appears while the resident has no bed, and enters the existing bed-binding mode.
+- Path brush now uses its own texture (the `stick.png` supplied by the owner) instead of the vanilla stick.
+
+## [0.3.2.alpha7] — 2026-12-11
+
+Interaction HUD, step 2: session + network layer and the transparent HUD shell. Still developer-facing;
+existing screens are untouched.
+
+### Added
+
+- Right-clicking a resident now opens the transparent interaction HUD (feeding still takes priority).
+  The HUD releases the mouse, keeps the hotbar visible, does not pause the game, and closes with ESC or E.
+- One interaction session per resident: a second player only gets an action-bar notice. Hurting the
+  resident, walking more than 8 blocks away, dying or logging out closes the HUD automatically.
+- HUD state is pushed every 20 ticks: current mode, schedule phase and the remaining work / free time
+  (`mm:ss`) that R3 will show as the "pressed" button's tooltip. **Schedule time keeps ticking while the
+  HUD is open** (only the old inventory screen pauses it).
+- Manual left-click on a resident with an open HUD no longer cycles the mode.
+
+## [0.3.2.alpha6] — 2026-12-11
+
+Button-widget fix build (still developer-facing; no player-visible change to existing screens).
+
+### Fixed
+
+- A button no longer stays highlighted after being clicked, and its tooltip no longer stays on screen.
+  Hover is now decided by the pointer position instead of keyboard focus (`isHoveredOrFocused()` returns
+  true for the focused widget even after the mouse leaves).
+
+## [0.3.2.alpha5] — 2026-12-11
+
+Development build of the `0.3.2` line: the first piece of the 0.4 interaction menu (button widgets),
+**no player-visible change** to existing screens.
+
+### Added
+
+- `ui/widget`: `WpButton` (normal / hover / pressed-or-current / disabled, vanilla sprites, vanilla
+  `UI_BUTTON_CLICK` on press), `WpButtonStyle`, `WpButtonBar` (coordinate-only arranger, no hand-drawn
+  buttons, no divider). Built for the upcoming interaction HUD; existing screens are untouched.
+- Developer-only button state gallery: press **F9** in game to open it (ESC / F9 closes). It shows the
+  four states, a live click counter, a tooltip and a disabled button that must not react.
+
+## [0.3.2.alpha4] — 2026-12-11
+
+Maintenance build of the `0.3.2` line: code blocks tidied up, no player-visible change.
+
+### Changed
+
+- Code blocks were reorganised into five new service classes (mode switching, schedule, zones, pickup,
+  interaction sessions). They are **pure additions**: no existing call site was changed, so behaviour is
+  identical to `alpha3`. This build verifies that the new classes ship and start cleanly.
+
+## [0.3.2.alpha3] — 2026-12-09
+
+Third development build of the `0.3.2` line (see `alpha1` / `alpha2` below for the earlier two).
+
+### Fixed
+
+- **Residents now leave the path network only at an anchor.** Anchors are stations, path points are the
+  road between them — the exit used to be "the nearest node", which could be a path point next to the door.
+  A resident then got off the route at the roadside and walked straight into the wall toward its target.
+  `PathRoute` now prefers anchor exits (within 24 blocks of the nearest node) and only falls back to a path
+  point when no anchor is available.
+- **Social visits move both residents.** The recipient used to stand still and just look at the giver, so a
+  wall between them could never be crossed. Both sides now approach each other (each with its own
+  path-network detour when vanilla pathfinding cannot get there).
+- **No more spinning in place on stairs / on a path segment.** Three causes were fixed:
+  - `PathShortcut` re-issued `moveTo` every tick while the vanilla path reported `isDone` — that is the
+    visible "twitching / spinning" on the single-block stair. It now only re-issues movement after a plan or
+    after reaching a node.
+  - When vanilla pathfinding cannot produce a route at all (Create Deco industrial iron stairs, one-block
+    wide spots), residents now **walk the node directly** via `MoveControl` instead of re-running the same
+    impossible path every 10 ticks.
+  - A node that is already being walked to via `MoveControl` is not re-issued again.
+- **Re-survey the network a few seconds after a failed arrival.** If the resident reached the anchor but
+  vanilla still cannot reach the goal, it re-plans from the new position (at most 3 trips per 10 s) instead
+  of standing at the wall forever.
+
+## [0.3.2.alpha2] — 2026-12-09
+
+Second development build of the `0.3.2` line.
+
+### Changed
+
+- **The path network is tried before vanilla pathfinding whenever a resident has somewhere to go.**
+  - The distance gate for "is this trip worth the network" dropped from **12 blocks to 4**. Middle-sized
+    buildings with one door used to leave roughly half of the approaches to plain vanilla pathfinding,
+    which then walked into the nearest wall and stopped.
+  - `PathRoute` now tries up to **6 entry anchors** (was 4) and several exit anchors, and rejects a
+    route that is longer than `direct × 2.5 + 16` (close-range trips should not be sent around a whole
+    building).
+  - Entry-anchor reachability is cached per planning pass, so the extra candidates do not cost several
+    extra A* runs.
+
+### Added
+
+- **Social visits and combat reinforcements detour over the path network** when vanilla pathfinding cannot
+  reach the other side. New helper `PathShortcut` (lightweight: plan + walk node by node, no segment
+  queueing): it only takes over when `canReach` fails, re-plans after 2 s of being stuck (at most twice),
+  and hands control back to vanilla for the last few blocks.
+  - Social: while a social pair is locked, the path-network goal yields (`basicAllowed`), so the giver can
+    route around the wall instead of the two residents hugging the same wall forever.
+  - Combat: when the target is farther than 4 blocks and out of sight (behind a wall / one floor up), the
+    resident follows network anchors until it can see or reach the target again.
+
+## [0.3.2.alpha1] — 2026-12-09
+
+First development build of the `0.3.2` line.
+
+### Fixed
+
+- **Single-block custom areas: employees no longer stop just outside the area.** A resident walking to a
+  custom area with only one standable spot used to stand one block outside it and stay in the
+  **“Commuting”** state forever — the area only recognised the resident once a player pushed or knocked it in.
+  - The path network now uses the area's **standable arrival spot** instead of the area bounding-box centre.
+    For a single-block area the centre is the floor block itself, so `canReach` always failed and the
+    resident was left standing on an anchor.
+  - The work goal retries entering the area as soon as the resident bumps into a wall (not only when the
+    vanilla path reports `isDone`).
+  - New fallback for a resident that has been standing next to the area for 4 s: it first nudges itself in
+    with `MoveControl` (no pathfinding, so it can squeeze into a one-block gap), and if that still does not
+    move it, it is moved onto the standable spot (same idea as the existing unstick / deadlock fallbacks).
+    The fallback only ever applies within 3 blocks and only to a spot that is verified standable.
+
 ## [0.3.1] — 2026-11-28
 
 The formal release that collects every `0.3.1-alpha.*` build below.

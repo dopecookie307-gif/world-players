@@ -94,9 +94,12 @@ public class ResidentCombatGoal extends Goal {
     private float goodSide;
     /** 寻路重算节流：没路可走时别每 tick 都跑一次 A*。 */
     private int retryMoveCooldown;
+    /** 隔墙追击（增援）时借路网绕过去（2026-12-09，主人要求战斗增援也先找路网）。 */
+    private final PathShortcut shortcut;
 
     public ResidentCombatGoal(ResidentEntity resident) {
         this.resident = resident;
+        this.shortcut = new PathShortcut(resident);
         this.setFlags(EnumSet.of(Goal.Flag.MOVE, Goal.Flag.LOOK));
     }
 
@@ -147,6 +150,7 @@ public class ResidentCombatGoal extends Goal {
         this.spotCooldown = 0;
         this.moveCheckTicks = 0;
         this.retryMoveCooldown = 0;
+        this.shortcut.reset();
         // 战斗移速同样走心情 / 体力档（2026-11-24 主人定稿，方案 A）
         this.resident.applyTravelSpeed();
     }
@@ -156,6 +160,7 @@ public class ResidentCombatGoal extends Goal {
         this.target = null;
         this.resident.setTarget(null);
         this.resident.getNavigation().stop();
+        this.shortcut.reset();
         this.resident.applyMovementSpeed(ResidentEntity.BASE_MOVEMENT_SPEED);
         this.clearShootingSpot();
         // 正在给弩上弦时不打断：交给 ResidentEntity#tickReload 把弦上完
@@ -244,6 +249,15 @@ public class ResidentCombatGoal extends Goal {
         if (this.target == null) {
             return;
         }
+        // 2026-12-09（主人要求：战斗增援也先找路网）：目标在墙后 / 隔一层楼、又看不到，
+        // 原版只会贴着墙蹭到放弃 —— 先借路网绕过去，等能看到 / 走近了再交还原版交战逻辑。
+        if (distance > 4.0D && !this.seesTarget) {
+            if (this.shortcut.tick(this.target.blockPosition(), 1.15D)) {
+                return;
+            }
+        } else {
+            this.shortcut.reset();
+        }
 
         // 1) 上弦不可打断：怪物贴脸也先把弦上完，上完再按距离决定近战/远程
         if (this.isReloading()) {
@@ -294,6 +308,14 @@ public class ResidentCombatGoal extends Goal {
      * <p>专门治"玩家在地底打了只僵尸，居民站在坑边永远够不着"这种。</p>
      */
     private void trackProgress(double distance) {
+        // 2026-12-09：正在借路网绕墙 / 绕楼层时，距离本来会先变大再变小 —— 这期间不算「追不动」，
+        // 否则 8 秒的放弃计时会在绕路途中把目标丢掉。
+        if (this.shortcut.active()) {
+            this.checkTicks = 0;
+            this.stuckRounds = 0;
+            this.lastCheckDistance = distance;
+            return;
+        }
         if (++this.checkTicks < 20) {
             return;
         }

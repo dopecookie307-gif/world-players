@@ -34,7 +34,7 @@ public final class ColonyAnchors {
         double best = Double.MAX_VALUE;
         if (zonesApply(level)) {
             for (WorkZone zone : WorkZoneData.get(level).zones()) {
-                if (WorkZone.TYPE_FORBIDDEN.equals(zone.type())) {
+                if (ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type()))) {
                     continue;
                 }
                 best = Math.min(best, zone.box().distanceToSqr(point));
@@ -53,7 +53,7 @@ public final class ColonyAnchors {
     public static boolean hasColony(ServerLevel level) {
         if (zonesApply(level)) {
             for (WorkZone zone : WorkZoneData.get(level).zones()) {
-                if (!WorkZone.TYPE_FORBIDDEN.equals(zone.type())) {
+                if (!ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type()))) {
                     return true;
                 }
             }
@@ -84,7 +84,7 @@ public final class ColonyAnchors {
         BlockPos bestPos = null;
         if (zonesApply(level)) {
             for (WorkZone zone : WorkZoneData.get(level).zones()) {
-                if (WorkZone.TYPE_FORBIDDEN.equals(zone.type())) {
+                if (ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type()))) {
                     continue;
                 }
                 Vec3 closest = clampTo(zone.box(), point);
@@ -130,8 +130,8 @@ public final class ColonyAnchors {
     public static boolean unemployed(ServerLevel level, ResidentEntity resident) {
         WorkZone zone = WorkZoneData.get(level).findByEmployee(resident.getUUID().toString());
         return zone == null
-            || WorkZone.TYPE_ROAD.equals(zone.type())
-            || WorkZone.TYPE_FORBIDDEN.equals(zone.type());
+            || ZoneType.ROAD.equals(ZoneType.of(zone.type()))
+            || ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type()));
     }
 
     /** 居民是不是「流浪」（没有绑定床）。 */

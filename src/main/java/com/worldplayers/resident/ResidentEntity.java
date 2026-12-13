@@ -49,8 +49,13 @@ import net.minecraft.world.phys.Vec3;
  *
  * <p>一个"表现无限接近于玩家的生物"：玩家模型、玩家皮肤池、玩家式背包/装备槽、玩家式经验修补，
  * 拾取优先级低于玩家。物品栏见 {@link ResidentInventory}。</p>
+ *
+ * <p><b>为什么 implements {@link Npc}</b>（F8，2026-12-12）：车万女仆（TLM）的
+ * {@code DefaultMonsterType#getMonsterType} 把「{@code TamableAnimal} 或 {@code Npc}」归为
+ * {@code FRIENDLY}，女仆绝不会攻击；否则居民会被归为 {@code NEUTRAL}，只要玩家打过居民一次
+ * （`player.getLastHurtMob()` = 居民），女仆就一直把居民当合法目标。`Npc` 是空接口，实现无副作用。</p>
  */
-public class ResidentEntity extends PathfinderMob {
+public class ResidentEntity extends PathfinderMob implements net.minecraft.world.entity.npc.Npc {
     /** 物品落地 0.5 秒后才允许被捡（其余交给 ResidentPickupGoal）。 */
     public static final int PICKUP_DELAY_TICKS = 10;
 
@@ -95,13 +100,13 @@ public class ResidentEntity extends PathfinderMob {
 
     /** 拾取欲望模式：不同状态下"看到多远的东西会去捡"。 */
     public enum PickupDuty {
-        /** 闲逛：只捡脚边（2.5 格）。 */
+        /** 闲逛：5 格内会主动走过去捡。 */
         IDLE,
         /** 跟随：不特意捡。 */
         FOLLOW,
-        /** 战斗：附近还有仇人才先不捡。 */
+        /** 战斗：附近还有仇人时先不捡（goal 会检查 target）。 */
         COMBAT,
-        /** 工作：整个工作区域都算它的拾取范围。 */
+        /** 工作：5 格内会捡，但具体范围规则交给 {@code PickupService}（自己的工作区 / 工作时间）。 */
         WORK
     }
 
@@ -165,6 +170,8 @@ public class ResidentEntity extends PathfinderMob {
 
     /** 正在翻他背包的玩家（服务端）。 */
     private final java.util.Set<java.util.UUID> viewers = new java.util.HashSet<>();
+    /** 0.4：互动 HUD 会话标记（运行时，不进 NBT）。 */
+    private boolean interactHudOpen;
 
     private int experiencePoints;
 
@@ -450,6 +457,21 @@ public class ResidentEntity extends PathfinderMob {
     }
 
     /**
+     * 0.4 互动 HUD 是否开着（运行时标记，不进存档）。
+     *
+     * <p>和「被翻背包」共用 {@code viewers} 的冻结，但**日程时间照常走**：
+     * 玩家打开互动菜单看倒计时时，工作 / 自由的剩余时间必须继续减少。
+     * 只有旧背包界面（{@code ResidentMenu}）才暂停日程。</p>
+     */
+    public boolean interactHudOpen() {
+        return this.interactHudOpen;
+    }
+
+    public void setInteractHudOpen(boolean open) {
+        this.interactHudOpen = open;
+    }
+
+    /**
      * 挥击动画。
      *
      * <p>原版里 {@code attackAnim}（手臂挥动的进度）只在 {@code Monster#aiStep} 和
@@ -684,6 +706,9 @@ public class ResidentEntity extends PathfinderMob {
                     this.tidyEquipment();
                 }
             }
+            // U0 救援兜底（2026-12-12）：8 秒没走出 5 格且有明确目的地 → 朝目的地传约 5 格。
+            // 放在 tick 末尾：只读位置与进行中的状态，不和上面的 AI / 日程抢时序。
+            com.worldplayers.domain.service.PathRescue.tick(serverLevel, this);
         }
     }
 
@@ -981,6 +1006,10 @@ public class ResidentEntity extends PathfinderMob {
                 && source.getEntity() instanceof Player attacker
                 && (attacker.getMainHandItem().is(WPItems.RESIDENT_MANUAL.get())
                     || attacker.getOffhandItem().is(WPItems.RESIDENT_MANUAL.get()))) {
+            // 0.4：互动 HUD 会话中，手册左键不切模式（19 号文档「手册左键与菜单互通」）
+            if (com.worldplayers.domain.service.InteractSessionService.owner(this) != null) {
+                return false;
+            }
             String next = switch (this.jobKey()) {
                 case JOB_FOLLOW -> JOB_STAND;
                 case JOB_STAND -> JOB_IDLE;
@@ -1045,6 +1074,12 @@ public class ResidentEntity extends PathfinderMob {
             }
             this.viewers.clear();
             this.setNoAi(false);
+            // 0.4：受伤立刻关互动 HUD（复用 viewers.clear() 的时机，再通知客户端 + 注销会话）
+            java.util.UUID interactOwner =
+                com.worldplayers.domain.service.InteractSessionService.cancel(this);
+            if (interactOwner != null) {
+                com.worldplayers.network.InteractNetwork.close(serverLevel, interactOwner, this);
+            }
             // 被玩家（近战或远程，source.getEntity() 都是开火的人）打中时，在聊天室发一条演示文本
             this.broadcastHitTest(serverLevel, source);
             // 被玩家打中：心情 -5%（1 秒最多一次），头上冒村民的生气粒子
@@ -1402,32 +1437,24 @@ public class ResidentEntity extends PathfinderMob {
         this.entityData.set(DATA_DUTY, duty.ordinal());
     }
 
-    /** 当前状态下"多远的东西才会去捡"。 */
+    /**
+     * 当前状态下"多远的东西才会去捡"。
+     *
+     * <p>2026-12-11 晚（19 号 F3 定稿）：主动走过去捡的范围统一 **5 格**，跟随不主动走；
+     * 具体「能不能捡」的规则（工作区归属 / 工作阶段 / 自由阶段）全部在
+     * {@code PickupService#canPickup}，这里只回答「多远之内才考虑」。</p>
+     */
     public double pickupRadius() {
         return switch (this.pickupDuty()) {
             case FOLLOW -> 0.0D;
-            case WORK -> 16.0D;   // 工作区域（等真正的工作系统接进来后改成区域半径）
-            default -> 2.5D;
+            default -> 5.0D;
         };
     }
 
-    /** 这件掉在地上的东西现在值得去捡吗？ */
+    /** 这件掉在地上的东西现在值得去捡吗？（只看距离，范围规则交给 {@code PickupService}） */
     public boolean canPickupNow(ItemEntity item) {
         double radius = this.pickupRadius();
-        if (radius <= 0.0D) {
-            return false;
-        }
-        if (this.distanceToSqr(item) > radius * radius) {
-            return false;
-        }
-        // 有工作区的员工：只捡工作区内的东西，别被远处的掉落物引出去（主人 2026-11-20）
-        if (this.level() instanceof ServerLevel serverLevel) {
-            WorkZone zone = WorkZoneData.get(serverLevel).findByEmployee(this.getUUID().toString());
-            if (zone != null && !zone.containsBody(item)) {
-                return false;
-            }
-        }
-        return true;
+        return radius > 0.0D && this.distanceToSqr(item) <= radius * radius;
     }
 
     public void setLeftHanded(boolean leftHanded) {
@@ -2103,15 +2130,14 @@ public class ResidentEntity extends PathfinderMob {
             return InteractionResult.sidedSuccess(true);
         }
         if (player instanceof ServerPlayer serverPlayer) {
-            serverPlayer.openMenu(
-                new SimpleMenuProvider(
-                    (containerId, playerInventory, openingPlayer) ->
-                        new com.worldplayers.menu.ResidentMenu(containerId, playerInventory, this),
-                    this.getDisplayName()),
-                buffer -> {
-                    buffer.writeVarInt(this.getId());
-                    buffer.writeBoolean(false);
-                });
+            // 0.4：右键先开互动 HUD（会话锁）；开不出来（别人正在交谈）就给一条提示
+            if (com.worldplayers.domain.service.InteractSessionService.enter(this, serverPlayer)) {
+                com.worldplayers.network.InteractNetwork.open(serverPlayer, this);
+            } else {
+                serverPlayer.displayClientMessage(
+                    net.minecraft.network.chat.Component.translatable(
+                        "gui.worldplayers.interact.busy"), true);
+            }
         }
         return InteractionResult.sidedSuccess(false);
     }

@@ -53,6 +53,21 @@ dependencies {
     // 运行时先查 ModList 再加载兼容类，没装 JEC 就没有拼音搜索（不再自带硬编拼音表）。
     compileOnly files('libs/jecharacters-4.5.30-api.jar')
     compileOnly files('libs/pinin-1.6.0-api.jar')
+
+    // E5 单测（2026-12-13）：纯 JVM JUnit 5，不启动游戏。
+    // 测试要加载 ZoneType / WorkZone 等类（方法签名引用 MC 的 ItemStack / BlockPos），
+    // 所以把主源集的编译 classpath 借给测试，避免再拉一份 userdev。
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation files(sourceSets.main.compileClasspath)
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
 }
 
 tasks.withType(ProcessResources).configureEach {

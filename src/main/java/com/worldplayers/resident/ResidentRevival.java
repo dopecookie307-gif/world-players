@@ -98,6 +98,9 @@ public final class ResidentRevival {
         // 复活：饥饿回满；体力 / 心情保持死前的数值（NBT 已经恢复）
         entity.setHunger(100.0F);
         level.addFreshEntity(entity);
+        // F8（2026-12-12 主人要求）：复活后清空这个居民与周围所有生物的仇恨。
+        // 否则死前锁定的怪（ResidentHateGoal）会立刻继续追，玩家看起来像「刚复活就被围杀」。
+        clearHate(level, entity);
 
         level.playSound(null, entity.getX(), entity.getY(), entity.getZ(),
             SoundEvents.PLAYER_LEVELUP, SoundSource.NEUTRAL, 0.6F, 1.2F);
@@ -107,6 +110,32 @@ public final class ResidentRevival {
         ResidentChat.say(level, entity, ResidentChatPool.pick(
             ResidentChatPool.Kind.REVIVE, level.getRandom()));
         BedBinder.syncAll(server);
+    }
+
+    /**
+     * 清空「居民 ↔ 周围生物」的双向仇恨（F8，2026-12-12 主人要求）。
+     *
+     * <p>只清「指向这个居民」的目标和「这个居民打过的记录」，不动别的关系；
+     * 范围 128 格覆盖正常接战距离。</p>
+     */
+    private static void clearHate(ServerLevel level, ResidentEntity resident) {
+        resident.setTarget(null);
+        resident.setLastHurtByMob(null);
+        resident.setLastHurtMob(null);
+        for (net.minecraft.world.entity.Mob mob : level.getEntitiesOfClass(
+                net.minecraft.world.entity.Mob.class,
+                resident.getBoundingBox().inflate(128.0D),
+                m -> m != resident && m.isAlive())) {
+            if (mob.getTarget() == resident) {
+                mob.setTarget(null);
+            }
+            if (mob.getLastHurtByMob() == resident) {
+                mob.setLastHurtByMob(null);
+            }
+            if (mob.getLastHurtMob() == resident) {
+                mob.setLastHurtMob(null);
+            }
+        }
     }
 
     private static BlockPos safeSpawn(ServerLevel level, BlockPos bed) {

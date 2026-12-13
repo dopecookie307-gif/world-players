@@ -9,6 +9,7 @@ import com.worldplayers.resident.ResidentInventory;
 import com.worldplayers.resident.ResidentJobs;
 import com.worldplayers.resident.WorkZone;
 import com.worldplayers.resident.WorkZoneData;
+import com.worldplayers.resident.ZoneType;
 import com.worldplayers.resident.project.ProjectQueue;
 import com.worldplayers.resident.project.ProjectRules;
 import com.worldplayers.resident.project.ProjectStance;
@@ -77,6 +78,9 @@ public class ResidentWorkGoal extends Goal {
      */
     static int laborCooldown(ResidentEntity resident) {
         int base = Math.max(vitalityCooldown(resident.mood()), vitalityCooldown(resident.stamina()));
+        // 效率倍率（2026-12-12 主人要的独立乘区）：只改冷却，体力仍按次数消耗
+        float multiplier = com.worldplayers.config.WPServerConfig.workSpeedMultiplier();
+        base = Math.max(1, Math.round(base / Math.max(0.1F, multiplier)));
         // 14 号文档 4.8 / 数值定稿：体力 >75 **且** 心情 >75 → 工作速度 ×2（间隔减半）
         if (doubleSpeed(resident)) {
             return Math.max(1, base / 2);
@@ -131,11 +135,23 @@ public class ResidentWorkGoal extends Goal {
     private static final int SCAN_COOLDOWN_MAX = 40;
     /** 工具搜寻冷却：30 秒（主人 2026-11-21 定，所有工具共用）。 */
     private static final int TOOL_SEARCH_CD = 20 * 30;
+    /** 工程站位查找失败后的重试间隔（tick）：每次查找要试几十条 createPath。 */
+    private static final int PROJECT_STANCE_RETRY_TICKS = 20;
     /** 自订区域（2026-11-25）：每 6 秒扣 0.1 点体力（主人定）。 */
     private static final int CUSTOM_STAMINA_INTERVAL = 20 * 6;
     private static final float CUSTOM_STAMINA_COST = 0.1F;
     /** 自订区域「可站格只有一格」的扫描节流（5 秒）。 */
     private static final int CUSTOM_SCAN_INTERVAL = 100;
+    /**
+     * 已经贴在区域边上、却一直没进区，多少 tick 后启动「进区兜底」（4 秒）。
+     *
+     * <p>2026-12-09（主人报「单格自订工作区域：员工站在区域外一直通勤，要推 / 打进去才开始工作」）：
+     * 原版寻路对**只剩一格**的落脚点太挑 —— 目标格贴着墙、宽度正好一个方块时常常给不出路，
+     * 而通勤逻辑以前只看「导航结束 + 落脚点没变」，于是每 5 tick 重发同一份走不到的路。</p>
+     */
+    private static final int ZONE_ENTRY_STUCK_TICKS = 80;
+    /** 进区兜底允许的最大距离（格）：只对「就站在门口」的人生效，不把远处的人瞬移过来。 */
+    private static final double ZONE_ENTRY_RESCUE_RANGE = 3.0D;
     /** 区域体积超过这个数就不做「只有一格」的全扫（按多格处理，直接游荡）。 */
     private static final long CUSTOM_SCAN_MAX_VOLUME = 32_768L;
     /** 数据包可加的「模组种子」逃生口（T11）。 */
@@ -190,6 +206,14 @@ public class ResidentWorkGoal extends Goal {
     private int commuteSpotAge;
     /** 通勤寻路重试节流。 */
     private int commuteRetryCd;
+    /** 「就在区域边上却进不去」的累计 tick + 上次位置（2026-12-09，单格区域兜底）。 */
+    private int entryStuckTicks;
+    @Nullable
+    private BlockPos entryStuckPos;
+    /** 已经试过「MoveControl 直推」的落脚点（同一格只推一次，再不动就直接挪进去）。 */
+    private boolean entryNudged;
+    @Nullable
+    private BlockPos entryNudgePos;
     /** 「这一脚是工作 goal 自己走的」还剩多少 tick（社交 / 拾取等别的 goal 用同一套导航时别误伤）。 */
     private int ownMoveTicks;
 
@@ -228,6 +252,8 @@ public class ResidentWorkGoal extends Goal {
     private boolean workStarted;
     /** 工程喊话冷却（缺工具 / 缺方块 / 没站位共用 30 秒）。 */
     private int projectChatCd;
+    /** 工程站位查找冷却（每次要试几十条 createPath，失败后 1 秒再试，别每 tick 全扫）。 */
+    private int projectStanceCd;
     /** 上一次推进度包的游戏时间（节流 5 秒）。 */
     private long lastProgressTick;
     /** 队列暂时没格可领（被同区域别人领了）时的重试倒计时，别每 tick 全扫一遍。 */
@@ -273,8 +299,8 @@ public class ResidentWorkGoal extends Goal {
         }
         this.zone = WorkZoneData.get(level).findByEmployee(this.resident.getUUID().toString());
         // 道路 / 禁行区域不算"工作场所"（主人 2026-11-20：道路不需要员工）
-        if (this.zone != null && (WorkZone.TYPE_ROAD.equals(this.zone.type())
-                || WorkZone.TYPE_FORBIDDEN.equals(this.zone.type()))) {
+        if (this.zone != null && (ZoneType.ROAD.equals(ZoneType.of(this.zone.type()))
+                || ZoneType.FORBIDDEN.equals(ZoneType.of(this.zone.type())))) {
             this.zone = null;
         }
         // 工程区没在跑 / 填充还没选方块 → 不干活，回游荡（规格 5.3）
@@ -325,6 +351,10 @@ public class ResidentWorkGoal extends Goal {
         this.commuteSpot = null;
         this.commuteSpotAge = 0;
         this.commuteRetryCd = 0;
+        this.entryStuckTicks = 0;
+        this.entryStuckPos = null;
+        this.entryNudged = false;
+        this.entryNudgePos = null;
         this.ownMoveTicks = 0;
         // 每次进入工作重新验一次可达性（地形可能变了）
         this.unreachable.clear();
@@ -344,6 +374,7 @@ public class ResidentWorkGoal extends Goal {
         this.projectStance = null;
         this.workStarted = false;
         this.projectChatCd = 0;
+        this.projectStanceCd = 0;
         this.lastProgressTick = 0L;
         this.ranch.reset();
         this.fishery.reset();
@@ -414,13 +445,22 @@ public class ResidentWorkGoal extends Goal {
             this.pendingPlant = null;
             // 还没到工作地点 → 通勤状态（底下显示工作区名字）
             this.applyMode(ResidentJobs.COMMUTE, this.zone.name());
-            if (this.resident.getNavigation().isDone()) {
+            // 2026-12-09：顶到墙也算「这一步走完了」——单格区域 / 1 格宽门口时原版常常走到格子边缘
+            // 就 isDone，以前只等 isDone，结果人卡在区域外一格反复重发同一份走不到的路。
+            if (this.resident.getNavigation().isDone()
+                    || (this.resident.horizontalCollision && this.resident.tickCount % 10 == 0)) {
                 // 2026-11-23 修：以前直接走包围盒中心，区域只有一层时中心在地面方块里 → 走不进去、
                 // 只能在边缘来回蹭（玩家看到的「抽搐 / 被弹出去」）。改成走区域内的安全落脚点。
                 this.walkIntoZone(level);
             }
+            this.tickZoneEntryStuck(level);
             return;
         }
+        // 已经进区：清掉进区兜底的计时
+        this.entryStuckTicks = 0;
+        this.entryStuckPos = null;
+        this.entryNudged = false;
+        this.entryNudgePos = null;
 
         // 在工作区域里 → 「农作」等状态，底下不显示地点名字
         // 自订区域（2026-11-25）：工作状态显示详情页里写下的文字（空 → 「工作」）
@@ -441,7 +481,7 @@ public class ResidentWorkGoal extends Goal {
             return;
         }
 
-        if (WorkZone.TYPE_FARM.equals(this.zone.type())) {
+        if (ZoneType.FARM.equals(ZoneType.of(this.zone.type()))) {
             this.tickFarming(level);
         } else if (this.zone.isTreeFarm()) {
             this.tickLumber(level);
@@ -1529,12 +1569,39 @@ public class ResidentWorkGoal extends Goal {
             this.projectRetryCd--;
         }
 
-        // 站位丢了（被打断 / 被占 / 地形变了）就重找
-        if (this.projectStance == null || !ResidentEntity.isSafeStand(level, this.projectStance)) {
+        // 员工被划进区域里 / 站在区域顶面 / 被别的东西带进施工区：先送出到外圈安全站位
+        // （2026-12-12 主人要求：挖掘 / 填充员工至少停在外围 1 格，不许踩进施工区）
+        if (zone.containsBody(this.resident) || zone.isOnTopOf(this.resident)) {
+            BlockPos out = ProjectStance.find(level, zone, this.resident,
+                this.takenStances(level, zone));
+            if (out != null) {
+                this.hardStop();
+                this.resident.teleportTo(out.getX() + 0.5D, out.getY(), out.getZ() + 0.5D);
+                this.resident.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+                this.projectStance = out;
+                this.projectStanceCd = 0;
+                this.workStarted = false;
+                this.applyMode(ResidentJobs.workJobFor(zone.type()), "");
+                return;
+            }
+        }
+
+        // 站位丢了（被打断 / 被占 / 地形变了）就重找。查找要试几十条 createPath：
+        // 失败后等 1 秒再试，避免每 tick 全扫（2026-12-13 主人实测卡顿 / 站在锚点不动）。
+        boolean stanceLost = this.projectStance == null
+            || !ResidentEntity.isSafeStand(level, this.projectStance);
+        if (stanceLost && this.projectStanceCd > 0) {
+            this.projectStanceCd--;
+            this.projectStance = null;
+            this.applyMode(ResidentJobs.workJobFor(zone.type()), "");
+            return;
+        }
+        if (stanceLost) {
+            this.projectStanceCd = PROJECT_STANCE_RETRY_TICKS;
             this.projectStance = ProjectStance.find(level, zone, this.resident,
                 this.takenStances(level, zone));
             if (this.projectStance == null) {
-                this.resident.getNavigation().stop();
+                this.hardStop();
                 this.applyMode(ResidentJobs.workJobFor(zone.type()), "");
                 if (this.projectChatCd <= 0) {
                     this.projectChatCd = TOOL_SEARCH_CD;
@@ -1543,24 +1610,28 @@ public class ResidentWorkGoal extends Goal {
                 }
                 return;
             }
+            this.projectStanceCd = 0;
             this.workStarted = false;
         }
 
         BlockPos stance = this.projectStance;
-        // 已经找到安全落脚点 = 已经在上班：工程区本身是禁行区，员工**永远站在区域外**，
-        // 以前走到站位之前一路显示「通勤 + 区域名」，看起来像没开工（2026-11-22 主人要求改）。
-        this.applyMode(ResidentJobs.workJobFor(zone.type()), "");
         double distance = this.resident.distanceToSqr(
             stance.getX() + 0.5D, stance.getY(), stance.getZ() + 0.5D);
         if (distance > 2.25D) {
-            // 还没到站位：导航目标 = 站位点（状态仍是「挖掘工 / 填充工」）
+            // 还没到站位：显示「通勤 + 区域名」、走心情 / 体力档速度
+            // （2026-12-13 主人：去远处挖掘区时显示「挖掘工」且悠哉，像没在上班）
+            this.resident.applyTravelSpeed();
+            this.applyMode(ResidentJobs.COMMUTE, zone.name());
             if (this.resident.getNavigation().isDone()) {
                 this.moveTo(
-                    stance.getX() + 0.5D, stance.getY(), stance.getZ() + 0.5D, 0.9D);
+                    stance.getX() + 0.5D, stance.getY(), stance.getZ() + 0.5D, 1.0D);
             }
             return;
         }
-        this.resident.getNavigation().stop();
+        // 已经找到安全落脚点 = 已经在上班：工程区本身是禁行区，员工**永远站在区域外**，
+        // 以前走到站位之前一路显示「通勤 + 区域名」，看起来像没开工（2026-11-22 主人要求改）。
+        this.applyMode(ResidentJobs.workJobFor(zone.type()), "");
+        this.hardStop();
 
         ProjectQueue queue = ProjectQueue.get(zone);
         if (!this.workStarted) {
@@ -1863,9 +1934,11 @@ public class ResidentWorkGoal extends Goal {
         this.spawnFirework(level, current);
         ResidentEntity speaker = this.firstOnlineEmployee(level, current);
         Component typeName = Component.translatable("gui.worldplayers.zone.type." + current.type());
+        // 2026-12-12 主人：完工播报里带上玩家给区域起的名字（「的」后面、类型前面）
         ResidentChat.say(level, speaker == null ? this.resident : speaker,
             Component.translatable("chat.worldplayers.project.finished",
-                current.origin().getX(), current.origin().getY(), current.origin().getZ(), typeName));
+                current.origin().getX(), current.origin().getY(), current.origin().getZ(),
+                current.name(), typeName));
         this.projectStance = null;
         this.workStarted = false;
         this.bagPaused = false;
@@ -1939,6 +2012,18 @@ public class ResidentWorkGoal extends Goal {
     boolean moveTo(double x, double y, double z, double speed) {
         this.ownMoveTicks = 20;
         return this.resident.getNavigation().moveTo(x, y, z, speed);
+    }
+
+    /**
+     * 停住一切移动：寻路 + MoveControl 直推残留。
+     *
+     * <p>2026-12-13：工程员工找不到站位时只 `navigation.stop()`，之前直推（{@code walkIntoZone} /
+     * 进区兜底）留下的 {@code MoveControl} 目标还在，实体就会朝旧目标「龟速小步」——主人看到的龟速跳。</p>
+     */
+    private void hardStop() {
+        this.resident.getNavigation().stop();
+        this.resident.getMoveControl().setWantedPosition(
+            this.resident.getX(), this.resident.getY(), this.resident.getZ(), 0.0D);
     }
 
     // ------------------------------------------------------------------
@@ -2081,10 +2166,106 @@ public class ResidentWorkGoal extends Goal {
         if (this.commuteSpot != null) {
             // 通勤速度走心情 / 体力档（2026-11-24 主人定稿，方案 A；和路网赶路、调试棒通勤同一套）
             this.resident.applyTravelSpeed();
-            this.moveTo(
-                this.commuteSpot.getX() + 0.5D, this.commuteSpot.getY(),
-                this.commuteSpot.getZ() + 0.5D, 1.0D);
+            BlockPos spot = this.commuteSpot;
+            boolean moved = this.moveTo(
+                spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, 1.0D);
+            if (!moved) {
+                // 2026-12-09：原版寻路给不出路（单格落脚点 / 贴着墙的 1 格宽门口）→ 直接朝点迈步。
+                // `MoveControl` 不吃寻路，能挤进 1 格宽的缝；还不行由 tickZoneEntryStuck 兜底。
+                this.resident.getMoveControl().setWantedPosition(
+                    spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, 1.0D);
+            }
         }
+    }
+
+    /**
+     * 进区兜底（2026-12-09，主人报「单格自订工作区域：员工站在区域外一直通勤，
+     * 要推挤 / 被击退进入区域后才开始工作」）。
+     *
+     * <p>原因：原版地面寻路对**只剩一格**的落脚点很挑食 —— 目标格贴着墙、宽度正好一个方块时，
+     * `createPath` 常常给不出能到达的路，或者走到格子边缘就 `isDone`，然后这里每 5 tick 重发同一份
+     * 走不到的路，员工永远「通勤」在原地。玩家推一下（碰撞）或击退一下把他挤进那一格才好。</p>
+     *
+     * <p>现在按「原地不动 4 秒 + 落脚点就在 3 格内」触发两档兜底：</p>
+     * <ol>
+     *   <li>先 {@code MoveControl} 直推一步（看得见它自己走进去）；</li>
+     *   <li>再 4 秒还不动就**就近挪进落脚点**（和 {@code unstickFromBlocks} / 路网死锁兜底同一个思路，
+     *       只在落脚点本身是安全站格时才挪）。</li>
+     * </ol>
+     */
+    private void tickZoneEntryStuck(ServerLevel level) {
+        BlockPos now = this.resident.blockPosition();
+        if (this.entryStuckPos == null || !this.entryStuckPos.equals(now)) {
+            this.entryStuckPos = now;
+            this.entryStuckTicks = 0;
+            return;
+        }
+        if (++this.entryStuckTicks < ZONE_ENTRY_STUCK_TICKS) {
+            return;
+        }
+        this.entryStuckTicks = 0;
+        BlockPos spot = this.entrySpot(level);
+        if (spot == null) {
+            return;
+        }
+        double distanceSq = this.resident.distanceToSqr(
+            spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
+        if (distanceSq > ZONE_ENTRY_RESCUE_RANGE * ZONE_ENTRY_RESCUE_RANGE) {
+            return; // 还离得远：继续正常走，不硬拽
+        }
+        if (!this.entryNudged || !spot.equals(this.entryNudgePos)) {
+            // 第一档：直推一步，再给 4 秒
+            this.entryNudged = true;
+            this.entryNudgePos = spot;
+            this.resident.getMoveControl().setWantedPosition(
+                spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, 1.0D);
+            return;
+        }
+        // 第二档：直推也不动 —— 就近挪进落脚点（位置安全才挪，不做任何「传送进墙里」的事）
+        if (!ResidentEntity.isSafeStand(level, spot)) {
+            return;
+        }
+        this.resident.teleportTo(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D);
+        this.resident.getNavigation().stop();
+        this.commuteSpot = spot;
+        this.commuteSpotAge = 0;
+        this.entryNudged = false;
+        this.entryNudgePos = null;
+    }
+
+    /**
+     * 一行诊断（2026-12-12 T1）：给 {@code /worldplayers diag} 用。
+     *
+     * <p>看「上班卡在墙外 / 落脚点挑不到 / 进区兜底有没有启动」：
+     * `inside` = 现在算不算已经在工作范围里，`spot` = 正在走向的落脚点，`entryStuck` = 原地不动累计。</p>
+     */
+    public String diagnose() {
+        StringBuilder out = new StringBuilder("work");
+        out.append(" zone=").append(this.zone == null ? "-" : this.zone.name());
+        if (this.zone != null) {
+            out.append(" inside=").append(this.zone.inWorkRangeBody(this.resident));
+        }
+        out.append(" spot=").append(this.commuteSpot == null ? "-" : this.commuteSpot.toShortString())
+            .append(" spotAge=").append(this.commuteSpotAge)
+            .append(" retryCd=").append(this.commuteRetryCd)
+            .append(" entryStuck=").append(this.entryStuckTicks)
+            .append(" rescued=").append(this.entryNudged);
+        if (this.target != null) {
+            out.append(" target=").append(this.target.toShortString());
+        }
+        return out.toString();
+    }
+
+    /** 通勤落脚点（缓存；目标格不再安全 / 站着时重算）：给 {@link #walkIntoZone} 与进区兜底共用。 */    @Nullable
+    private BlockPos entrySpot(ServerLevel level) {
+        if (this.zone == null) {
+            return null;
+        }
+        if (this.commuteSpot == null || !this.isStandInZone(level, this.commuteSpot)) {
+            this.commuteSpot = this.findStandSpot(level, this.zone);
+            this.commuteSpotAge = 0;
+        }
+        return this.commuteSpot;
     }
 
     /** 落脚点还站在区域里、而且脚下的格子没被堵住（区域只有一层时允许站区域方块的上面一格）。 */
@@ -2097,8 +2278,22 @@ public class ResidentWorkGoal extends Goal {
     /** 区域中心附近找一个能站的格子（区域方块本身或它上方一格）。 */
     @Nullable
     private BlockPos findStandSpot(ServerLevel level, WorkZone work) {
-        return this.findStandSpotNear(level, work,
+        return findStandSpotNear(level, work,
             BlockPos.containing(work.box().getCenter()));
+    }
+
+    /**
+     * 上班 / 娱乐路的「抵达格」：区域中心附近**能站**的那一格（区域只框地面一层时就是上方一格）。
+     *
+     * <p>2026-12-09（主人报「单格自订工作区域：员工站在区域外一直通勤」）：路网以前直接把
+     * `zone.box()` 的中心当目的地 —— 单格区域算出来是**地面方块本身**（不可站），
+     * `canReach` 永远 false，于是员工被丢在锚点上，工作 goal 又因为「路网还没放弃」拿不到控制权。
+     * 现在路网和工作 goal 的进区逻辑共用同一套站格计算。</p>
+     */
+    public static BlockPos zoneArrivalTarget(ServerLevel level, WorkZone work) {
+        BlockPos center = BlockPos.containing(work.box().getCenter());
+        BlockPos spot = findStandSpotNear(level, work, center);
+        return spot != null ? spot : center;
     }
 
     /**
@@ -2109,7 +2304,7 @@ public class ResidentWorkGoal extends Goal {
      * （树叶 / 树苗把区域内占满时，员工可以站到区域外几格继续干活），其它类型 margin = 0。</p>
      */
     @Nullable
-    BlockPos findStandSpotNear(ServerLevel level, WorkZone work, BlockPos near) {
+    static BlockPos findStandSpotNear(ServerLevel level, WorkZone work, BlockPos near) {
         int margin = work.workMargin();
         int minX = work.min().getX() - margin;
         int maxX = work.max().getX() + margin;

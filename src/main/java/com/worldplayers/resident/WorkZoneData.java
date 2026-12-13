@@ -115,7 +115,7 @@ public class WorkZoneData extends SavedData {
     /** 这个位置是不是在**禁行区域**里（寻路 / 游荡都要绕开）。 */
     public boolean isForbidden(BlockPos pos) {
         for (WorkZone zone : this.zones) {
-            if (WorkZone.TYPE_FORBIDDEN.equals(zone.type()) && zone.containsBlock(pos)) {
+            if (ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type())) && zone.containsBlock(pos)) {
                 return true;
             }
         }
@@ -139,7 +139,7 @@ public class WorkZoneData extends SavedData {
     /** 这个位置是不是在某个**道路**区域里（通勤时偏爱走这里）。 */
     public boolean isOnRoad(BlockPos pos) {
         for (WorkZone zone : this.zones) {
-            if (WorkZone.TYPE_ROAD.equals(zone.type()) && zone.containsBlock(pos)) {
+            if (ZoneType.ROAD.equals(ZoneType.of(zone.type())) && zone.containsBlock(pos)) {
                 return true;
             }
         }
@@ -199,7 +199,7 @@ public class WorkZoneData extends SavedData {
     public java.util.List<BlockPos> anchorCenters() {
         java.util.List<BlockPos> centers = new ArrayList<>();
         for (WorkZone zone : this.zones) {
-            if (!WorkZone.TYPE_FORBIDDEN.equals(zone.type())) {
+            if (!ZoneType.FORBIDDEN.equals(ZoneType.of(zone.type()))) {
                 centers.add(BlockPos.containing(zone.box().getCenter()));
             }
         }

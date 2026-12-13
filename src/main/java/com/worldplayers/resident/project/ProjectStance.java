@@ -34,6 +34,7 @@ public final class ProjectStance {
                                 Set<BlockPos> taken) {
         BlockPos self = resident.blockPosition();
         WorkZoneData data = WorkZoneData.get(level);
+        BlockPos fallback = null;
         for (int ring = 1; ring <= MAX_RINGS; ring++) {
             List<BlockPos> candidates = ringCells(level, zone, ring);
             candidates.removeIf(pos -> taken.contains(pos)
@@ -43,6 +44,11 @@ public final class ProjectStance {
             candidates.sort(Comparator.comparingDouble(pos -> self.distSqr(pos)));
             int checks = 0;
             for (BlockPos pos : candidates) {
+                if (fallback == null) {
+                    // 没验到寻路的候选也留一个：全都不通时交给移动逻辑自己试，
+                    // 总比员工站在路网锚点上喊「没有我能站的地方」强（2026-12-13 主人实测）
+                    fallback = pos.immutable();
+                }
                 if (checks++ >= MAX_PATH_CHECKS) {
                     break;
                 }
@@ -52,7 +58,7 @@ public final class ProjectStance {
                 }
             }
         }
-        return null;
+        return fallback;
     }
 
     /** 第 ring 层外环上的所有格子（区域外一圈，y 方向上下各多 1 格）。 */

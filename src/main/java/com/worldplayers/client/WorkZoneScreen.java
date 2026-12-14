@@ -1,5 +1,7 @@
 package com.worldplayers.client;
 
+import com.worldplayers.client.manual.ManualScreen;
+
 import com.worldplayers.resident.WorkZone;
 import java.util.List;
 import net.minecraft.ChatFormatting;

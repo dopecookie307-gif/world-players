@@ -69,6 +69,9 @@ public class WorldPlayers {
         // 床被破坏 → 解除绑定
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             com.worldplayers.resident.BedBinder::onBlockBreak);
+        // 居民击杀的经验（0.3.3alpha3，24 号 F）：原版只认玩家击杀，这里按击杀功劳补一份
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            com.worldplayers.resident.ResidentKillReward::onLivingDeath);
         // 有床居民的死亡复活队列
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(WorldPlayers::onServerTick);
     }

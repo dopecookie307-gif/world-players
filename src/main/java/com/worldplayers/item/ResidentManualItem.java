@@ -1,6 +1,7 @@
 package com.worldplayers.item;
 
-import com.worldplayers.client.ManualScreen;
+import com.worldplayers.client.manual.ManualScreen;
+
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;

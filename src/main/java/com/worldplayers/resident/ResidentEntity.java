@@ -73,27 +73,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     /** 站立：站在原地，但会攻击攻击范围内 / 射程内的敌人。 */
     public static final String JOB_STAND = ResidentJobs.STAND;
 
-    /**
-     * 背包 NBT 的键名 = {@code ContainerHelper} 用的 {@code "Items"}。
-     *
-     * <p>坑（v0.2.6 修）：以前这里写的是 {@code "Inventory"}，但保存走的是
-     * {@code ContainerHelper.saveAllItems}，它写的是根标签下的 {@code "Items"}；
-     * 读取却查 {@code tag.contains("Inventory")} → 永远 false → **每次重进世界背包都被清空**。
-     * 主手/副手/盔甲因为原版 {@link net.minecraft.world.entity.Mob#addAdditionalSaveData}
-     * 自己的 {@code HandItems}/{@code ArmorItems} 还在，所以只有背包没了。</p>
-     */
-    private static final String TAG_INVENTORY = "Items";
-    private static final String TAG_SKIN = "Skin";
-    private static final String TAG_MODEL = "Model";
-    private static final String TAG_EXPERIENCE = "Experience";
-    private static final String TAG_HUNGER = "Hunger";
-    private static final String TAG_STAMINA = "Stamina";
-    private static final String TAG_MOOD = "Mood";
-    private static final String TAG_JOB = "Job";
-    /** 固定工作场所（现在只是预留：切回「闲逛」就解绑）。 */
-    private static final String TAG_WORK_SITE = "WorkSite";
-    /** 绑定的床（头或脚那一格）；流浪居民没有这个键。 */
-    private static final String TAG_BED = "Bed";
+    // NBT 键名（Items / Skin / Model / …）在 ResidentSaveData 里；键名一个都不能改。
 
     /** 左撇子概率：10%。 */
     public static final float LEFT_HANDED_CHANCE = 0.10F;
@@ -163,10 +143,19 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     /** 社交需求与冷却（v0.3.0 T4，见 {@link ResidentSocial}）；动作在 {@code ResidentSocialGoal}。 */
     private final ResidentSocial socialSystem = new ResidentSocial(this);
 
+    /** 逃跑进食的位移进度与 5 秒冷却（0.3.3alpha3，24 号 G）。 */
+    private final com.worldplayers.resident.ai.ResidentFleeEat fleeEat =
+        new com.worldplayers.resident.ai.ResidentFleeEat();
+
     /** 上次因为被玩家打而扣心情的时刻（tick），用来做 1 秒冷却。 */
-    private int lastMoodHurtTick = -1000;
+    int lastMoodHurtTick = -1000;
     /** 上次发受击台词的时刻（tick）：受击文本也是 1 秒最多一句。 */
-    private int lastHitChatTick = -1000;
+    int lastHitChatTick = -1000;
+
+    /** 右键交互（喂食 / 互动 HUD / 改名）的实现在 {@link ResidentInteraction}。 */
+    private final ResidentInteraction interaction = new ResidentInteraction(this);
+    /** 战斗辅助（举盾 / 充能 / 装填 / 逃生）的实现在 {@link ResidentCombatBody}。 */
+    private final ResidentCombatBody combatBody = new ResidentCombatBody(this);
 
     /** 正在翻他背包的玩家（服务端）。 */
     private final java.util.Set<java.util.UUID> viewers = new java.util.HashSet<>();
@@ -176,7 +165,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     private int experiencePoints;
 
     /** 玩家式的攻击充能：每 tick +1，挥击后清零（和主手武器的 ATTACK_SPEED 挂钩）。 */
-    private int attackStrengthTicker;
+    int attackStrengthTicker;
 
     /** 期望移动速度（不含进食减速）；进食开始时/结束时会用它重算属性。 */
     private double wantedMovementSpeed = BASE_MOVEMENT_SPEED;
@@ -185,7 +174,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     private boolean eatingLastTick;
 
     /** 被斧头破盾后的冷却（tick）：这段时间里不举盾，和玩家被破盾的 5 秒一样。 */
-    private int shieldDisabledTicks;
+    int shieldDisabledTicks;
 
     /**
      * 这一次伤害是被盾牌挡下来的（记录发生时的 {@link #tickCount}）。
@@ -193,7 +182,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * <p>原版 {@code LivingEntity#hurt} 在格挡成功之后**照样**会推 0.4 格、照样播受击音；
      * 主人要求"挡住了就是挡住了"，所以在 {@link #knockback} / {@link #playHurtSound} 里按这个标记静音。</p>
      */
-    private int shieldBlockedAt = -1000;
+    int shieldBlockedAt = -1000;
 
     /** 固定工作场所（预留）：一旦绑定，来回切「跟随/站立」不会解绑，只有切回「闲逛」才解除。 */
     @javax.annotation.Nullable
@@ -417,10 +406,14 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         this.goalSelector.addGoal(4, new com.worldplayers.resident.ai.ResidentCraftingGoal(this));
         // 工作区员工：闲逛状态 + 有绑定工作区 → 在工作区域里走动（主人 2026-11-20），必须排在闲逛之前
         this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentWorkGoal(this));
-        // 娱乐（2026-11-22，14 号文档）：自由活动 + 无工作区的居民去娱乐区恢复心情。
-        // 排在闲逛之前、工作之后：有工作的居民照常上班，第 2 包的日程状态机再给他们排自由时间。
-        this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentEntertainmentGoal(this));
+        // 游荡（0.3.3alpha1 A，2026-12-13）：**必须注册在娱乐 goal 之前**。
+        // 原版 GoalSelector#tick 的启动循环按「优先级 + 注册顺序」遍历，同为 5 号时先注册者先占 MOVE；
+        // 以前娱乐在前，只要日程排好了娱乐目标，游荡的 canUse（WaterAvoidingRandomStrollGoal 要 MOVE 槽）
+        // 就永远被挡住 → 「32 格内优先去道路区域游荡」根本没机会跑。
         this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentStrollGoal(this));
+        // 娱乐（2026-11-22，14 号文档）：自由活动 + 无工作区的居民去娱乐区恢复心情。
+        // 排在游荡之后、工作之后：日程排好娱乐目标时由 ResidentStrollGoal#canUse 主动让路。
+        this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentEntertainmentGoal(this));
         this.goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 8.0F));
         this.goalSelector.addGoal(8, new RandomLookAroundGoal(this));
     }
@@ -482,11 +475,9 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     public void aiStep() {
         this.updateSwingTime();
         // 攻击冷却和玩家同款：每 tick +1，打到人后清零
-        if (this.attackStrengthTicker < 1000) {
-            this.attackStrengthTicker++;
-        }
+        this.combatBody.tickAttackStrength();
         if (this.level() instanceof ServerLevel) {
-            this.tickShield();
+            this.combatBody.tickShield();
         }
         super.aiStep();
     }
@@ -498,23 +489,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 破盾后 {@link #shieldDisabledTicks} 让居民歇 5 秒（和玩家一样）。</p>
      */
     private void tickShield() {
-        if (this.shieldDisabledTicks > 0) {
-            this.shieldDisabledTicks--;
-        }
-        boolean shieldInOffhand = this.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem;
-        boolean rangedInHand = this.getMainHandItem().getItem() instanceof net.minecraft.world.item.ProjectileWeaponItem;
-        // 进食中不许举盾/格挡（副手被食物占着；吃完立刻恢复，主人 2026-11-19 要求）
-        boolean want = shieldInOffhand && !rangedInHand && this.getTarget() != null
-            && this.shieldDisabledTicks <= 0 && this.isAlive() && !this.isDeadOrDying()
-            && !this.isEatingFood();
-        if (want) {
-            if (!this.isUsingItem()) {
-                this.startUsingItem(InteractionHand.OFF_HAND);
-            }
-        } else if (this.isUsingItem()
-                && this.getUseItem().getItem() instanceof net.minecraft.world.item.ShieldItem) {
-            this.stopUsingItem();
-        }
+        this.combatBody.tickShield();
     }
 
     /**
@@ -604,18 +579,17 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 距离下一次"满力挥击"还需要几 tick（武器攻速越高越短）。 */
     public double attackStrengthDelay() {
-        double speed = this.getAttributeValue(Attributes.ATTACK_SPEED);
-        return 20.0D / Math.max(0.1D, speed);
+        return this.combatBody.attackStrengthDelay();
     }
 
     /** 是不是已经"充能满"可以挥了（玩家那种白条回满的感觉）。 */
     public boolean hasFullAttackStrength() {
-        return this.attackStrengthTicker >= Math.ceil(this.attackStrengthDelay()) - 1.0D;
+        return this.combatBody.hasFullAttackStrength();
     }
 
     /** 打到人（或挥空）之后清零，重新开始充能。 */
     public void resetAttackStrengthTicker() {
-        this.attackStrengthTicker = 0;
+        this.combatBody.resetAttackStrengthTicker();
     }
 
     /**
@@ -847,43 +821,20 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 弩的装填。
      *
      * <p>正在上弦且计时到了 → 收尾（挂箭 + 完成音）；**不管有没有敌人都先把弦上完**。</p>
-     * <p>没有仇恨时：只要背包里有弩和箭就永远优先上弦。上完弦后主手保持弩
+     * <p>没有仇恨时：只要背包里有弩和可用弹药（先箭后烟花）就永远优先上弦。上完弦后主手保持弩
      * （以后接工作系统时，这里要把主手换回工作要用的工具/物品）。</p>
+     *
+     * <p>0.3.3alpha3（24 号 A3 排查 1/2）两处加固：</p>
+     * <ul>
+     *   <li>「正在上弦」必须确认**手上正在用的就是这把弩**（{@code getUseItem() == main}）——
+     *       副手举盾 / 主手吃别的东西时 {@code isUsingItem()} 也是 true，
+     *       以前会被误判成「上弦中」，让战斗 goal 在上弦分支里空转；</li>
+     *   <li>充能计时卡住 / 附魔改了时长时强制收尾（{@code 3×时长 + 40}），
+     *       绝不把 {@code isUsingItem} 一直挂在那里 → 不再出现「呆立」。</li>
+     * </ul>
      */
     private void tickReload() {
-        ItemStack main = this.getItemBySlot(EquipmentSlot.MAINHAND);
-        boolean reloading = this.isUsingItem()
-            && main.getItem() instanceof net.minecraft.world.item.CrossbowItem
-            && !net.minecraft.world.item.CrossbowItem.isCharged(main);
-        if (reloading) {
-            if (this.getTicksUsingItem() >= net.minecraft.world.item.CrossbowItem.getChargeDuration(main, this)) {
-                this.stopUsingItem();
-                com.worldplayers.resident.ai.ResidentCombat.finishCrossbowLoad(this, main);
-            }
-            return;
-        }
-        // 空闲（没有仇恨、手里也没在干别的）才主动上弦
-        if (this.getTarget() != null || this.isUsingItem() || this.tickCount % 10 != 0) {
-            return;
-        }
-        // 已经上好弦的弩 = 普通物品：不换、不重复上弦、不播音效
-        if (main.getItem() instanceof net.minecraft.world.item.CrossbowItem
-                && net.minecraft.world.item.CrossbowItem.isCharged(main)) {
-            return;
-        }
-        if (main.getItem() instanceof net.minecraft.world.item.CrossbowItem
-                && !net.minecraft.world.item.CrossbowItem.isCharged(main)) {
-            if (com.worldplayers.resident.ai.ResidentCombat.hasAmmo(this.inventory,
-                    (net.minecraft.world.item.ProjectileWeaponItem) main.getItem(), ResidentInventory.MAIN_HAND)) {
-                this.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
-            }
-            return;
-        }
-        int crossbowSlot = com.worldplayers.resident.ai.ResidentCombat.findCrossbowSlot(this.inventory);
-        if (crossbowSlot >= 0) {
-            com.worldplayers.resident.ai.ResidentCombat.equipSlot(this, crossbowSlot);
-            this.startUsingItem(net.minecraft.world.InteractionHand.MAIN_HAND);
-        }
+        this.combatBody.tickReload();
     }
 
     /**
@@ -1147,18 +1098,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     }
 
     /** 在 2~6 格内找一个能站人、且脚下/脚下方块都不危险的位置，走（或立刻传）过去。 */
-    private void fleeToSafety(ServerLevel level) {        net.minecraft.core.BlockPos origin = this.blockPosition();
-        for (int radius = 2; radius <= 6; radius++) {
-            for (net.minecraft.core.BlockPos pos : net.minecraft.core.BlockPos.betweenClosed(
-                    origin.offset(-radius, -1, -radius), origin.offset(radius, 1, radius))) {
-                if (!isSafeStand(level, pos)) {
-                    continue;
-                }
-                if (this.getNavigation().moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 1.0D)) {
-                    return;
-                }
-            }
-        }
+    private void fleeToSafety(ServerLevel level) {
+        this.combatBody.fleeToSafety(level);
     }
 
     /**
@@ -1169,7 +1110,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 2026-11-22 起统一走 {@link #unstickFromBlocks}，范围 1~8 格（树冠里也够得着）。</p>
      */
     private void escapeSuffocation(ServerLevel level) {
-        this.unstickFromBlocks(level);
+        this.combatBody.escapeSuffocation(level);
     }
 
     /**
@@ -1205,48 +1146,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 这是「树场停工」和以后任何卡方块问题的统一兜底。</p>
      */
     public boolean unstickFromBlocks(ServerLevel level) {
-        net.minecraft.core.BlockPos origin = this.blockPosition();
-        // 2026-11-23 二修：只认「真的卡在方块里」（碰撞箱相交）。之前还看「身体两格有没有碰撞方块」，
-        // 结果员工站进作物 / 地毯 / 雪片这些没有碰撞的方块时也会被传送走 —— 玩家看到的就是
-        // 在农田 / 牧场里被弹开、抽搐。树冠卡人时 isInWall 同样成立，救得回来。
-        if (!this.isInWall()) {
-            return false;
-        }
-        // 2026-11-23 第 10 轮：按**距离由近到远**找落脚点，别再按包围盒遍历顺序随便挑一个。
-        // 以前可能在 8 格外挑到第一个「安全」格，把员工直接扔出树场 / 扔到区域外，
-        // 玩家看到的就是「头被树叶卡住 → 人突然跑到外面去」，还要重新通勤。
-        net.minecraft.core.BlockPos best = null;
-        double bestScore = Double.MAX_VALUE;
-        int radius = 4;
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                for (int dy = -2; dy <= 2; dy++) {
-                    if (dx == 0 && dz == 0 && dy == 0) {
-                        continue;
-                    }
-                    net.minecraft.core.BlockPos pos = origin.offset(dx, dy, dz);
-                    if (!isSafeStand(level, pos)) {
-                        continue;
-                    }
-                    // 不往禁行区里塞（居民会自己走出来，但没必要主动送进去）
-                    if (com.worldplayers.resident.WorkZoneData.get(level).isForbidden(pos)) {
-                        continue;
-                    }
-                    // 同层最优先，其次水平近，最后才考虑上下层
-                    double score = dx * dx + dz * dz + dy * dy * 6.0D;
-                    if (score < bestScore) {
-                        bestScore = score;
-                        best = pos;
-                    }
-                }
-            }
-        }
-        if (best == null) {
-            return false;
-        }
-        this.teleportTo(best.getX() + 0.5D, best.getY(), best.getZ() + 0.5D);
-        this.getNavigation().stop();
-        return true;
+        return this.combatBody.unstickFromBlocks(level);
     }
 
     /**
@@ -1278,59 +1178,12 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 不是站在敌人面前边抖边啃面包。</p>
      */
     public void fleeFromCombat(java.util.List<? extends net.minecraft.world.entity.LivingEntity> threats) {
-        if (!(this.level() instanceof ServerLevel level)) {
-            return;
-        }
-        double centerX = this.getX();
-        double centerZ = this.getZ();
-        if (threats != null && !threats.isEmpty()) {
-            centerX = 0.0D;
-            centerZ = 0.0D;
-            for (net.minecraft.world.entity.LivingEntity threat : threats) {
-                centerX += threat.getX();
-                centerZ += threat.getZ();
-            }
-            centerX /= threats.size();
-            centerZ /= threats.size();
-        }
-        double dx = this.getX() - centerX;
-        double dz = this.getZ() - centerZ;
-        double length = Math.sqrt(dx * dx + dz * dz);
-        if (length < 1.0E-4D) {
-            dx = 0.0D;
-            dz = 1.0D;
-        } else {
-            dx /= length;
-            dz /= length;
-        }
-        for (double radius = 24.0D; radius >= 8.0D; radius -= 4.0D) {
-            net.minecraft.core.BlockPos base = net.minecraft.core.BlockPos.containing(
-                this.getX() + dx * radius, this.getY() + 1.0D, this.getZ() + dz * radius);
-            for (int dy = -3; dy <= 2; dy++) {
-                net.minecraft.core.BlockPos pos = base.offset(0, dy, 0);
-                if (isSafeStand(level, pos)) {
-                    this.getNavigation().moveTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D, 1.15D);
-                    return;
-                }
-            }
-        }
-        // 找不到安全点：直接朝反方向冲（和躲 TNT 一样，跑够远再说）
-        this.getNavigation().moveTo(this.getX() + dx * 20.0D, this.getY(), this.getZ() + dz * 20.0D, 1.15D);
+        this.combatBody.fleeFromCombat(threats);
     }
 
     /** 居民像玩家一样发一条聊天：<名字> 受击台词（从对白池随机挑；本地化由客户端语言决定）。 */
     private void broadcastHitTest(ServerLevel level, DamageSource source) {
-        if (!(source.getEntity() instanceof Player)) {
-            return;
-        }
-        // 受击文本 1 秒最多一句（主人 2026-11-21）：连打不会刷屏
-        if (this.tickCount - this.lastHitChatTick < 20) {
-            return;
-        }
-        this.lastHitChatTick = this.tickCount;
-        // 统一走 ResidentChat：自动加名字 + 聊天头像标记，文本从对白池里随机挑
-        ResidentChat.say(level, this, ResidentChatPool.pick(
-            ResidentChatPool.Kind.HIT, this.getRandom()));
+        this.combatBody.broadcastHitTest(level, source);
     }
 
     /**
@@ -1340,14 +1193,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 所以连打也不会瞬间把心情打空，但持续挨打会明显掉心情。</p>
      */
     private void hurtMood(ServerLevel level) {
-        if (this.tickCount - this.lastMoodHurtTick < 20) {
-            return;
-        }
-        this.lastMoodHurtTick = this.tickCount;
-        this.setMood(this.mood() - 5.0F);
-        level.sendParticles(net.minecraft.core.particles.ParticleTypes.ANGRY_VILLAGER,
-            this.getX(), this.getY() + this.getBbHeight() + 0.35D, this.getZ(),
-            1, 0.25D, 0.1D, 0.25D, 0.0D);
+        this.combatBody.hurtMood(level);
     }
 
     /** 死亡时像玩家一样在聊天栏报一条死亡信息：名字 + 死因全由原版死亡消息提供。 */
@@ -1377,8 +1223,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
      * 流浪居民不受这条影响：必定掉落全部物品。
      */
     private boolean keepsInventoryOnDeath() {
-        return this.bedPos != null && this.level() instanceof ServerLevel level
-            && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_KEEPINVENTORY);
+        return this.combatBody.keepsInventoryOnDeath();
     }
 
     @Override
@@ -1391,15 +1236,7 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 从物品栏（含装备槽）里拿走一个不死图腾；没有就返回空。 */
     private ItemStack takeTotem() {
-        for (int slot = 0; slot < ResidentInventory.SIZE; slot++) {
-            ItemStack stack = this.inventory.getItem(slot);
-            if (!stack.isEmpty() && stack.is(net.minecraft.world.item.Items.TOTEM_OF_UNDYING)) {
-                ItemStack one = stack.copyWithCount(1);
-                this.inventory.removeItem(slot, 1);
-                return one;
-            }
-        }
-        return ItemStack.EMPTY;
+        return this.combatBody.takeTotem();
     }
 
     /** 生成的一瞬间就把默认皮肤抽好，并决定是不是左撇子，而不是等几秒。 */
@@ -1580,6 +1417,11 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     /** 社交系统（T4 食物分享的需求 / 冷却 / 配对）。 */
     public ResidentSocial socialSystem() {
         return this.socialSystem;
+    }
+
+    /** 逃跑进食状态（0.3.3alpha3，24 号 G）：累计位移 16 格才吃、吃完 5 秒冷却。 */
+    public com.worldplayers.resident.ai.ResidentFleeEat fleeEat() {
+        return this.fleeEat;
     }
 
     /**
@@ -2121,74 +1963,11 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     @Override
     public InteractionResult mobInteract(Player player, InteractionHand hand) {
-        // 手持「可喂食」物品（金苹果一类，tag 可扩展）→ 右键喂食，不打开背包（主人 2026-11-20）
-        ItemStack held = player.getItemInHand(hand);
-        if (held.is(com.worldplayers.registry.WPItems.FEEDABLE_RESIDENT)) {
-            return this.feedResident(player, held);
-        }
-        if (this.level().isClientSide()) {
-            return InteractionResult.sidedSuccess(true);
-        }
-        if (player instanceof ServerPlayer serverPlayer) {
-            // 0.4：右键先开互动 HUD（会话锁）；开不出来（别人正在交谈）就给一条提示
-            if (com.worldplayers.domain.service.InteractSessionService.enter(this, serverPlayer)) {
-                com.worldplayers.network.InteractNetwork.open(serverPlayer, this);
-            } else {
-                serverPlayer.displayClientMessage(
-                    net.minecraft.network.chat.Component.translatable(
-                        "gui.worldplayers.interact.busy"), true);
-            }
-        }
-        return InteractionResult.sidedSuccess(false);
-    }
-
-    /**
-     * 右键喂食（服务端）：补 20% 饥饿 + 播一次完食音效 + 给食物自带的全部增益效果，
-     * 然后消耗 1 个物品（创造模式不消耗）。
-     */
-    private InteractionResult feedResident(Player player, ItemStack stack) {
-        if (this.level().isClientSide()) {
-            return InteractionResult.sidedSuccess(true);
-        }
-        if (this.isDeadOrDying() || !this.isAlive()) {
-            return InteractionResult.PASS;
-        }
-        // 饥饿没满才补（主人：「补充 20% 饥饿值（若未满）」）
-        if (this.hunger() < 100.0F) {
-            this.addHunger(20.0F);
-            this.inventoryChanged();
-        }
-        // 金苹果 / 附魔金苹果自带的药水效果，照原版概率给
-        net.minecraft.world.food.FoodProperties food =
-            stack.get(net.minecraft.core.component.DataComponents.FOOD);
-        if (food != null) {
-            for (net.minecraft.world.food.FoodProperties.PossibleEffect possible : food.effects()) {
-                if (this.random.nextFloat() < possible.probability()) {
-                    this.addEffect(new net.minecraft.world.effect.MobEffectInstance(possible.effect()));
-                }
-            }
-        }
-        if (this.level() instanceof ServerLevel level) {
-            level.playSound(null, this.getX(), this.getY(), this.getZ(),
-                net.minecraft.sounds.SoundEvents.PLAYER_BURP, this.getSoundSource(), 0.8F, 1.0F);
-            level.sendParticles(new net.minecraft.core.particles.ItemParticleOption(
-                    net.minecraft.core.particles.ParticleTypes.ITEM, stack.copy()),
-                this.getX(), this.getEyeY() - 0.2D, this.getZ(), 5, 0.08D, 0.08D, 0.08D, 0.0D);
-        }
-        if (!player.getAbilities().instabuild) {
-            stack.shrink(1);
-        }
-        return InteractionResult.sidedSuccess(false);
+        return this.interaction.mobInteract(player, hand);
     }
 
     public void setDisplayName(String name) {
-        if (name == null || name.isBlank()) {
-            this.setCustomName(null);
-            this.setCustomNameVisible(false);
-        } else {
-            this.setCustomName(Component.literal(name));
-            this.setCustomNameVisible(true);
-        }
+        this.interaction.setDisplayName(name);
     }
 
     /**
@@ -2213,93 +1992,26 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
-        // 冻结是"临时的 GUI 状态"，不要写进存档（否则重进世界后居民永远不动）
-        boolean frozen = !this.viewers.isEmpty();
-        if (frozen) {
-            this.setNoAi(false);
-        }
-        super.addAdditionalSaveData(tag);
-        if (frozen) {
-            this.setNoAi(true);
-        }
-        NonNullList<ItemStack> list = NonNullList.withSize(ResidentInventory.BACKPACK_START + 27, ItemStack.EMPTY);
-        for (int slot = 0; slot < list.size(); slot++) {
-            list.set(slot, this.inventory.getItem(slot));
-        }
-        ContainerHelper.saveAllItems(tag, list, this.registryAccess());
-        tag.putString(TAG_SKIN, this.skinName());
-        tag.putInt(TAG_MODEL, this.modelType());
-        tag.putString("YsmModel", this.ysmModel());
-        tag.putInt(TAG_EXPERIENCE, this.experiencePoints);
-        tag.putFloat(TAG_HUNGER, this.hunger());
-        tag.putFloat(TAG_STAMINA, this.stamina());
-        tag.putFloat(TAG_MOOD, this.mood());
-        tag.putString(TAG_JOB, this.jobKey());
-        tag.putString("Instructions", this.instructions());
-        if (this.workSite != null) {
-            tag.putLong(TAG_WORK_SITE, this.workSite.asLong());
-        }
-        if (this.standHome != null) {
-            tag.putLong("StandHome", this.standHome.asLong());
-        }
-        if (this.strollAnchor != null) {
-            tag.putLong("StrollAnchor", this.strollAnchor.asLong());
-        }
-        if (this.bedPos != null) {
-            tag.putLong(TAG_BED, this.bedPos.asLong());
-        }
-        tag.putBoolean("LeftHanded", this.isLeftHanded());
-        tag.putInt("Duty", this.pickupDuty().ordinal());
-        this.schedule.save(tag);
+        ResidentSaveData.save(this, tag);
     }
 
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
+        ResidentSaveData.load(this, tag);
+    }
+
+    /** 子类存档委托用：调用父类的存 / 读实现。 */
+    void superSave(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+    }
+
+    void superLoad(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
-        if (tag.contains(TAG_INVENTORY)) {
-            NonNullList<ItemStack> list =
-                NonNullList.withSize(ResidentInventory.BACKPACK_START + 27, ItemStack.EMPTY);
-            ContainerHelper.loadAllItems(tag, list, this.registryAccess());
-            for (int slot = 0; slot < list.size(); slot++) {
-                this.inventory.setItem(slot, list.get(slot));
-            }
-        }
-        this.setSkinName(tag.getString(TAG_SKIN));
-        this.setModelType(tag.contains(TAG_MODEL) ? tag.getInt(TAG_MODEL) : MODEL_WIDE);
-        this.setYsmModel(tag.contains("YsmModel") ? tag.getString("YsmModel") : "");
-        this.experiencePoints = tag.getInt(TAG_EXPERIENCE);
-        if (tag.contains(TAG_HUNGER)) {
-            this.setHunger(tag.getFloat(TAG_HUNGER));
-        }
-        if (tag.contains(TAG_STAMINA)) {
-            this.setStamina(tag.getFloat(TAG_STAMINA));
-        }
-        if (tag.contains(TAG_MOOD, net.minecraft.nbt.Tag.TAG_FLOAT)) {
-            // 旧存档里 Mood 是字符串状态（content/happy/…），类型不对就直接用默认值
-            this.setMood(tag.getFloat(TAG_MOOD));
-        }
-        if (tag.contains(TAG_JOB)) {
-            this.setJobKey(tag.getString(TAG_JOB));
-        }
-        this.setInstructions(tag.getString("Instructions"));
-        this.workSite = tag.contains(TAG_WORK_SITE)
-            ? net.minecraft.core.BlockPos.of(tag.getLong(TAG_WORK_SITE))
-            : null;
-        // 站岗点：NBT 里的优先（setJobKey 已经读过一次，这里覆盖）
-        this.standHome = tag.contains("StandHome", net.minecraft.nbt.Tag.TAG_LONG)
-            ? net.minecraft.core.BlockPos.of(tag.getLong("StandHome"))
-            : (JOB_STAND.equals(this.jobKey()) ? this.blockPosition() : null);
-        this.strollAnchor = tag.contains("StrollAnchor", net.minecraft.nbt.Tag.TAG_LONG)
-            ? net.minecraft.core.BlockPos.of(tag.getLong("StrollAnchor"))
-            : null;
-        this.setBedPos(tag.contains(TAG_BED, net.minecraft.nbt.Tag.TAG_LONG)
-            ? net.minecraft.core.BlockPos.of(tag.getLong(TAG_BED))
-            : null);
-        this.setLeftHanded(tag.getBoolean("LeftHanded"));
-        int duty = tag.getInt("Duty");
-        PickupDuty[] duties = PickupDuty.values();
-        this.setPickupDuty(duties[Math.max(0, Math.min(duties.length - 1, duty))]);
-        this.schedule.load(tag);
+    }
+
+    /** 读档用：把经验直接写回（原字段赋值）。 */
+    void setExperiencePoints(int value) {
+        this.experiencePoints = value;
     }
 
     @Override

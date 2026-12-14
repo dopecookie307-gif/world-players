@@ -13,7 +13,7 @@
 | 我想… | 先读 | 主要改 |
 |---|---|---|
 | 加一个工作区类型 / 改类型显示 | `resident/WorkZone.java`（类型常量+isXxx） | 未来：`ZoneType` 元数据表；现在：`WorkZone` + `ResidentJobs` + `ManualScreen` + `RegionPlanner` |
-| 改某种工作怎么干 | `resident/ai/ResidentWorkGoal.java` 的 `tick()` 分派 | 对应 `tickXxx()` 或 `RanchWork` / `FisheryWork` |
+| 改某种工作怎么干 | `resident/ai/ResidentWorkGoal.java` 的 `tick()` 分派 | 对应 `FarmingWork` / `LumberWork` / `ProjectWork` / `CustomWork` / `RanchWork` / `FisheryWork` |
 | 改居民一天怎么过 | `resident/schedule/ResidentSchedule.java` | 常量 / 阶段 / 倒计时；配置见 `config/WPServerConfig` |
 | 改跟随/站立/闲逛规则 | `resident/ResidentEntity.java#setJobKey` | 对应 goal：`ResidentFollowGoal` / `ResidentStrollGoal` |
 | 改捡东西 | `resident/ai/ResidentPickupGoal.java` + `ResidentEntity#pickUpAtFeet` | 同上 |
@@ -41,7 +41,10 @@
 
 | 文件 | 行数量级 | 职责 |
 |---|---|---|
-| `resident/ResidentEntity.java` | ~2100 | 实体本体：AI goal 注册、生存数值、战斗、拾取、NBT、同步数据、菜单入口 |
+| `resident/ResidentEntity.java` | ~1860 | 实体本体：AI goal 注册、生存数值、tick、日程、床、拾取、属性速度、`hurt`/格挡/死亡 override |
+| `resident/ResidentSaveData.java` | ~120 | NBT 存读（键名零变化；E4c 拆出） |
+| `resident/ResidentInteraction.java` | ~90 | 右键：喂食 / 打开 0.4 互动 HUD / 改名 |
+| `resident/ResidentCombatBody.java` | ~300 | 举盾、攻击充能、弩装填、环境伤害逃生、卡方块自救、受击台词/心情、图腾 |
 | `resident/ResidentJobs.java` | ~200 | 工作状态 id → 语言键的**文案注册表**（不含行为） |
 | `resident/ResidentHunger.java` / `ResidentFoodTier.java` | ~440 / ~120 | 饥饿与食物分级 |
 | `resident/ResidentSocial.java` / `ResidentChat.java` / `ResidentChatPool.java` | ~200/~150/~150 | 社交、聊天发送、台词池 |
@@ -49,6 +52,7 @@
 | `resident/BedBinder.java` / `BedBindingData.java` | ~450 / ~130 | 招募、床绑定（无玩家归属） |
 | `resident/ResidentRevival.java` / `ResidentDoors.java` | — | 复活队列 / 栅栏门 |
 | `resident/ResidentCrafting.java` / `ResidentDisplayNames.java` | — | 合成 / 显示名 |
+| `resident/ResidentKillReward.java` | — | 居民击杀的经验补发（`LivingDeathEvent`；0.3.3alpha3） |
 | `resident/ColonyAnchors.java` | — | 殖民地锚点（游荡范围） |
 
 ## 3. 工作区（数据 + 行为）
@@ -57,7 +61,11 @@
 |---|---|
 | `resident/WorkZone.java` | 区域 record：**类型常量 + isXxx + 编解码**（加类型的痛点所在） |
 | `resident/WorkZoneData.java` | SavedData（主世界存，**无 dimension 字段**） |
-| `resident/ai/ResidentWorkGoal.java` | ~2200：所有工种的 tick 分派与实现 |
+| `resident/ai/ResidentWorkGoal.java` | ~470 | 工作 goal 外壳：生命周期、工种分派、共享冷却/黑名单/背包满暂停、诊断 |
+| `resident/ai/FarmingWork.java` / `LumberWork.java` / `ProjectWork.java` / `CustomWork.java` | ~350/~540/~500/~100 | 农田 / 树场 / 挖掘填充 / 自订区域（E4a 拆出） |
+| `resident/ai/ZoneEnter.java` | ~330 | 通勤进区：落脚点缓存、寻路重试、卡门口两档兜底（`zoneArrivalTarget`） |
+| `resident/ai/TreeStands.java` / `TreeBags.java` | ~100/~50 | 树干 / 苗 / 槽位站位、背包与树苗判定 |
+| `resident/ai/WorkTools.java` / `WorkMovement.java` | ~90/~150 | 找工具 / 验证可达 / 掉落容量；区域内踱步 / moveTo / 出区保护 |
 | `resident/ai/RanchWork.java` / `fishery/FisheryWork.java` | 牧场 / 渔场委托实现 |
 | `resident/tree/TreeFarmIndex.java` / `TreeFarmGrid.java` / `TreeSpecies.java` | 树场槽位、网格、树种 |
 | `resident/project/ProjectQueue.java` / `ProjectRules.java` / `ProjectStance.java` | 挖掘/填充工程 |
@@ -72,6 +80,8 @@
 | `resident/ai/ResidentCommuteGoal.java` / `ResidentPathNetGoal.java` / `ResidentPathPolicy.java` | 通勤 / 路网接入 / 路网策略 |
 | `resident/ai/ResidentCombatGoal.java` / `ResidentCombat.java` / `ResidentDanger*.java` | 战斗 / 危险逃离 |
 | `resident/ai/ResidentSocialGoal.java` / `ResidentCraftingGoal.java` / `ResidentOpenDoorGoal.java` | 社交 / 合成 / 开门 |
+| `resident/ai/ResidentFleeEat.java` | 逃跑进食状态机（自身累计 16 格才吃、吃完 5 秒冷却；0.3.3alpha3） |
+| `resident/ai/CrossbowFireworkShot.java` | 弩装烟花火箭时的直线瞄准射击（不走原版下坠补偿；0.3.3alpha3） |
 
 ## 5. 网络（客户端 ↔ 服务端）
 
@@ -88,7 +98,8 @@
 
 | 文件 | 行数量级 | 职责 |
 |---|---|---|
-| `client/ManualScreen.java` | ~2100 | 居民手册：成员列表、区域清单、类型选择、删除确认（**大量手绘**） |
+| `client/manual/ManualScreen.java` | ~460 | 居民手册外壳：纸张 / 关闭 / 侧边栏显隐 / 输入分派 / 音效 |
+| `client/manual/` 其余 9 个文件 | 90~470 | `ManualLayout` 布局常量、`ManualUi` 绘制原语、`ManualSidebar` 栏位栏、`ManualMemberPage` 成员页、`ManualZonePage` / `ManualZoneOrder` / `ManualZoneRows` 区域页、`ManualDeleteDialog`、`ManualRenderPage` |
 | `client/WorkZoneDetailScreen.java` | ~1580 | 区域详情：员工栏、树场/牧场/工程设定、简介、状态文字 |
 | `client/RegionPlanner.java` | ~685 | 调试棒选区、六面、滚轮缩放、区域颜色 |
 | `client/ResidentScreen.java` | ~590 | 居民背包/改名/换皮肤 |
@@ -120,7 +131,7 @@
 | 位置 | 风险 |
 |---|---|
 | `WorkZone` 类型常量 + 5 处 UI switch + `ResidentJobs.workJobFor` | 加类型要同步 8~11 处 |
-| `ResidentWorkGoal#tick` 的 if/else 分派 | 新工种只能插在这里 |
+| `ResidentWorkGoal#tick` 的工种分派 | E4a 后分派已简化为「各 Work 类调用」，新工种照 `FarmingWork` 建文件 |
 | `WorkZoneData` 不存维度 | 跨维度同坐标会互相干扰 |
 | `ResidentPickupGoal#insideWorkZoneIfWorking` | ✅ 已修（0.3.2.alpha10）：方法删除，规则改由 `PickupService#pickupAllowedNow` 统一判定 |
 | 静态缓存 `TreeFarmIndex` / `ProjectQueue` / `RanchCycle` / `FisheryCache` | 跨存档靠 `load()` 清理，漏一处就串数据 |

@@ -60,6 +60,12 @@ public class ResidentStrollGoal extends WaterAvoidingRandomStrollGoal {
         if (!this.resident.schedule().isFree()) {
             return false;
         }
+        // 日程已经排好了娱乐计划（游荡满 1 分钟挑中的娱乐区）：这一趟让给娱乐 goal。
+        // 0.3.3alpha1 A：游荡已注册在娱乐之前，不让路就会把娱乐计划一直顶到日程 3 分钟兜底超时；
+        // 抵达娱乐区 / 放弃 / 结束的时候日程会清掉计划，之后自然恢复游荡。
+        if (this.resident.schedule().entertainmentTarget() != null) {
+            return false;
+        }
         // 体力见底又有床：回床待着，别在床边晃来晃去（没床的照旧闲逛；已放弃睡觉的也照旧）
         if (this.resident.stamina() <= ResidentEntity.EXHAUSTED_STAMINA_THRESHOLD
                 && this.resident.bedPos() != null && !this.resident.bedReturnGivenUp()) {
@@ -122,10 +128,19 @@ public class ResidentStrollGoal extends WaterAvoidingRandomStrollGoal {
         WorkZone road = this.nearestRoad(level);
         if (road != null) {
             BlockPos spot = this.pickRoadSpot(level, road);
+            // 0.3.3alpha1 A：一次性判读日志（debug，默认不输出）——一开 log4j 就知道有没有走进去
+            com.worldplayers.WorldPlayers.LOGGER.debug(
+                "[stroll] {} 游荡：找到道路区「{}」{}，挑点={}",
+                this.resident.getName().getString(), road.name(), road.key(),
+                spot == null ? "无（回落到自由漫步）" : spot.toShortString());
             if (spot != null) {
                 this.roadZone = road;
                 return Vec3.atBottomCenterOf(spot);
             }
+        } else {
+            com.worldplayers.WorldPlayers.LOGGER.debug(
+                "[stroll] {} 游荡：32 格内没有道路区，走原地自由漫步",
+                this.resident.getName().getString());
         }
         this.roadZone = null;
         boolean colony = ColonyAnchors.hasColony(level);

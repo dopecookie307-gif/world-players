@@ -15,7 +15,9 @@
 | Screen / HUD | **500 行** | 800 行 | 拆组件与「页面块」 |
 | 实体类 | **800 行** | 1200 行 | 按委托拆（存储/战斗/交互） |
 
-> 注：现有巨类（`ResidentWorkGoal` 2193、`ManualScreen` 2127、`ResidentEntity` 2110、`WorkZoneDetailScreen` 1580）**只准变小，不准变大**。任何往它们里新增的代码，必须先在旁边建小文件。
+> 注：现有巨类（`WorkZoneDetailScreen` 1580、`ResidentPathNetGoal` 1034、`ResidentCombatGoal` 885）**只准变小，不准变大**。任何往它们里新增的代码，必须先在旁边建小文件。
+> 0.3.3alpha8 的 E4 已把 `ManualScreen`（2194→461）、`ResidentWorkGoal`（2388→466）、`ResidentEntity`（2361→1861）拆小；
+> 拆分后的文件职责见 `交接.md` 指向的 `memory/topics/refactor-e4.md`。
 
 ## 2. 分层与依赖方向
 

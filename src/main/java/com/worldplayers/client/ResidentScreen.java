@@ -1,5 +1,7 @@
 package com.worldplayers.client;
 
+import com.worldplayers.client.manual.ManualScreen;
+
 import com.worldplayers.WorldPlayers;
 import com.worldplayers.menu.ResidentMenu;
 import com.worldplayers.network.ResidentSettingsPayload;

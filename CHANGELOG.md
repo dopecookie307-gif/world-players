@@ -2,6 +2,174 @@
 
 All notable changes to World Players. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.3.3] — 2026-12-14
+
+### 修复
+
+- **弓弩瞄准**：弓 / 弩按骷髅、掠夺者的 1.6 速度口径瞄准，箭不再整排飞过头顶；弩装烟花火箭走直线瞄准。
+- **弩的使用**：上弦判定不再被副手举盾 / 进食误判；充能卡住会自动收尾；多重射击 N 发只消耗 1 支箭。
+- **击杀掉落**：居民击杀的怪物按玩家击杀结算（`killed_by_player` 掉落 + 经验），光灵箭命中会发光。
+- **受伤逃跑**：低血量时真的放下盾、吃一口再回战斗（跑够 16 格停下吃，吃完 5 秒冷却）；进食中被贴脸会中断回战斗。
+- **寻路与传送**：修了几处部分寻路、站位与进区传送的问题。
+
+### 变更
+
+- 内部代码整理（手册 / 工作目标 / 居民实体拆分），玩法与界面零变化。
+
+### Fixed
+
+- **Bow / crossbow aiming**: aims with the skeleton / pillager 1.6-velocity profile, arrows no longer overshoot;
+  crossbow firework rockets fly straight.
+- **Crossbow use**: reload detection no longer confused by shield blocking or eating; stuck charge timers are
+  force-finished; multishot consumes one arrow for N projectiles.
+- **Kill loot**: kills by residents now settle like player kills (`killed_by_player` drops + experience);
+  spectral arrows glow on hit.
+- **Fleeing when hurt**: low-health residents really drop the shield, take a bite, then resume combat
+  (stop to eat after 16 blocks of travel, 5s cooldown after eating); eating is interrupted when an enemy closes in.
+- **Pathfinding & teleport**: fixed several partial pathfinding, stance and zone-entry teleport issues.
+
+### Changed
+
+- Internal code cleanup (manual / work goal / resident entity split); no gameplay or UI changes.
+
+## [0.3.3alpha7] — 2026-12-13
+
+### 修复
+
+- 受伤逃跑后「有饭却吃不上」的第二步：进食检查有个 10 秒节流，而战斗只让居民站住等 5 秒 ——
+  窗口总是被错过。现在低血量逃生时**跳过这个节流**（每 tick 都可以尝试吃），等吃窗口放宽到 5 秒。
+
+### Fixed
+
+- Second part of "fleeing with food in the bag but never actually eating": the eat check had a 10-second
+  throttle while combat only lets the resident stand still for 5 seconds, so the window was always missed.
+  Low-health fleeing now bypasses that throttle (may try to eat every tick), and the wait window is 5s.
+
+## [0.3.3alpha6] — 2026-12-13
+
+### 修复
+
+- **受伤逃跑后站着不动、有饭却吃不上**（真凶）：战斗中居民会一直举着盾格挡，而原版「开始使用物品」
+  在已经使用物品时会被直接忽略 —— 于是食物永远举不起来，居民举着盾站住等饭、被活活砍死。
+  现在开始进食前会先放下盾，并且「有饭也吃不上」超过 3 秒会自动放弃这次逃生、回战斗。
+
+### Fixed
+
+- **Fleeing on low health, then standing still with food in the bag**: a resident blocks with its shield
+  while fighting, and vanilla silently ignores "start using item" while another item is in use — so food
+  could never be raised, and the resident stood there holding the shield while waiting to eat. Eating now
+  drops the shield first, and if eating still can't start within 3 seconds the flee is abandoned and
+  combat resumes.
+
+## [0.3.3alpha5] — 2026-12-13
+
+### 修复
+
+- **低血量逃跑后站着不动、被活活砍死**：以前跑到 16 格就站住「等吃饭」，包里却没有能吃的东西 →
+  永久直立。现在**有饭才站住吃**，没饭立刻放弃这次逃生、回战斗（并进 5 秒冷却）。
+- **吃东西时被贴脸砍死**：进食中怪物逼近到 4 格内会边吃边后退；逼近到 2 格内直接中断这一口、
+  交回战斗（没吃完不消耗食物）。
+- **光灵箭不发光**：射箭现在按背包里**实际的箭种**生成箭矢（荧光箭 = 光灵箭，命中会挂发光），
+  以前一律当普通箭射出去。
+
+### Fixed
+
+- **Fleeing on low health, then standing still until killed**: the resident used to stop after 16 blocks
+  and wait to eat even with nothing edible in the bag. Now it only stops when it actually has food;
+  otherwise the flee is abandoned immediately and it returns to combat (with the 5-second cooldown).
+- **Killed while eating**: while eating, a monster closing to 4 blocks makes the resident retreat while
+  eating; at 2 blocks the bite is interrupted and combat resumes (no food consumed).
+- **Spectral arrows didn't glow**: arrows are now created from the actual ammo item in the bag
+  (spectral arrow = glowing on hit) instead of always as a plain arrow.
+
+## [0.3.3alpha4] — 2026-12-13
+
+### 修复
+
+- 弓 / 弩的瞄准换成**骷髅与掠夺者的原生口径**：初速 1.6、瞄点身体 1/3 高、提前量「水平距离 × 0.2」。
+  以前用玩家满弓的 3.0 初速配同一个补偿，等于超量抬高 2~3 格，箭全部从目标头顶飞过。
+- 居民击杀的怪物，掉落现在**完全按玩家击杀结算**（同维度 128 格内有玩家时）：
+  `killed_by_player` 的专属掉落（头颅等）会掉，经验也照原版生成；旁边没玩家时才退化为只掉经验。
+- 「持弩呆立」继续修：3 格内有怪时，手上**没有近战武器**也会继续拉弦射击（以前会一直让路、什么都不做）；
+  战斗里真的「什么都不做」时至少朝目标走一步；弓的「拉弓中」只认手上这把弓。
+- `/worldplayers diag` 现在会打出战斗细节（目标距离 / 视线 / 主手武器 / 是否上弦 / 拉弓 / 冷却 /
+  远程与近战槽 / 走位分量），呆立时一眼看卡在哪一步。
+
+### Fixed
+
+- Bow / crossbow aiming now follows the **vanilla skeleton / pillager recipe**: velocity 1.6, aim point at
+  the target's lower third, lead `horizontal × 0.2`. The old 3.0 velocity paired with the same lead
+  over-elevated the shot by 2–3 blocks, so arrows flew over every head.
+- Monsters killed by residents now drop loot **exactly like a player kill** (when a player is within 128
+  blocks in the same dimension): `killed_by_player` drops (heads etc.) appear and vanilla experience is
+  generated. Without a nearby player it falls back to experience only.
+- More "crossbow freeze" fixes: with no melee weapon in hand, a resident keeps loading and firing even with
+  a monster inside 3 blocks; a last-resort step toward the target when the combat goal would otherwise do
+  nothing; the "drawing a bow" test now only accepts the bow actually in use.
+- `/worldplayers diag` now prints combat details (target distance / line of sight / main hand / charged /
+  drawing / cooldown / ranged and melee slots / strafe components) so a freeze is diagnosable at a glance.
+
+## [0.3.3alpha3] — 2026-12-13
+
+### 修复
+
+- 居民的弩射**烟花火箭**时改成**直线瞄准**：烟花不受重力，原来照箭的口径补下坠，会从目标头顶飞过去
+  （箭仍然按原版弹道补下坠）。
+- 箭矢精度：瞄点统一到目标身体 1/3 高，提前量改成原版口径「水平距离 × 0.2」，散布从 0.2 收到 0.1~0.12。
+- 居民击杀怪物现在**会掉经验**（以前只有玩家 / 友军击杀才有）。
+- 低血量逃跑：不再要求「离怪 16 格」，改成**自己累计跑出 16 格就吃一口**；吃完 5 秒内不再进「逃跑进食」。
+  以前慢速追击下会无限逃跑、永远吃不上。
+- 弩「上弦中」的判定加固：副手举盾 / 主手在吃别的东西时不再被误判成上弦中，充能计时异常时强制收尾，
+  不再出现站着不动的僵住。
+
+### Fixed
+
+- The resident's crossbow now aims **straight** when firing firework rockets (rockets ignore gravity, so the
+  old arrow-style drop compensation sent them over the target's head); arrows keep the vanilla arc.
+- Arrow accuracy: aim point is the target's lower third, lead is the vanilla `horizontal × 0.2`, spread is
+  down to 0.1–0.12 from 0.2.
+- Monsters killed by residents now **drop experience** (previously only player / allied kills did).
+- Low-health fleeing: instead of "16 blocks away from the monster", the resident eats once it has
+  **travelled 16 blocks itself**, and won't trigger flee-eating again for 5 seconds.
+- Hardened the "reloading" test for crossbows (no more mistaking an off-hand shield block or eating for
+  loading; a stuck charge timer is force-finished instead of leaving the resident standing still).
+
+## [0.3.3alpha2] — 2026-12-13
+
+### 修复
+
+- 弩现在能装烟花火箭了：找弹药的顺序改成「先箭、后烟花火箭」，和玩家用弩时一致
+  （以前只认箭，背包里只有烟花时弩一直上不了弦）。
+- 多重射击真的会一次出 N 发了（居民侧以前装填时把挑出来的 3 发砍成 1 发）。
+  **消耗和玩家完全一样：多重射击只消耗 1 支箭**；装上烟花火箭时同样会一次出 3 发火箭。
+- 弩发射烟花火箭时按原版的 1.6 初速射出（以前一律按箭的 3.15），耐久也不再被多扣 1 点。
+
+### Fixed
+
+- Crossbows can now load firework rockets: ammo lookup prefers arrows first, then firework rockets,
+  matching how a player's crossbow behaves (previously arrows only, so a rocket-only crossbow never
+  loaded).
+- Multishot now really fires N projectiles at once (the resident's load step used to be hard-coded
+  to a single projectile, discarding the extra ones). Ammo use is identical to a player's:
+  **Multishot consumes one arrow**; with firework rockets loaded it fires three rockets as well.
+- Rockets fired from a resident's crossbow now leave at the vanilla 1.6 velocity (previously the
+  arrow's 3.15), and no longer cost one extra point of durability.
+
+## [0.3.3alpha1] — 2026-12-13
+
+### 修复
+
+- 自由活动的游荡现在**真的**会优先去 32 格内最近的道路区域了：以前只要日程里排好了娱乐目标，
+  娱乐逻辑就一直占着移动权限，游荡（含「沿道路闲逛」）永远轮不到。现在游荡先起，
+  但日程排好娱乐计划时游荡会主动让路，娱乐照常去。
+
+### Fixed
+
+- Free-time strolling now really prefers roads. Previously, whenever the schedule had picked an
+  entertainment area, the entertainment goal kept holding the movement flag, so strolling (including
+  road-wandering) could never start. Strolling now starts first, but yields whenever an entertainment
+  plan is pending, so visits to the entertainment area still happen as before.
+
 ## [0.3.2] — 2026-12-13
 
 ### 新增

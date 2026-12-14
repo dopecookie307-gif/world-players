@@ -2,6 +2,8 @@ package com.worldplayers.resident.ai;
 
 import com.worldplayers.resident.ResidentEntity;
 import com.worldplayers.resident.ResidentInventory;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Predicate;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.Registries;
@@ -13,6 +15,7 @@ import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.Mth;
+import net.minecraft.util.Unit;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -26,9 +29,11 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ProjectileWeaponItem;
 import net.minecraft.world.item.ShieldItem;
 import net.minecraft.world.item.component.ChargedProjectiles;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.phys.AABB;
 
 /**
@@ -254,10 +259,15 @@ public final class ResidentCombat {
     // 远程：找"射得到目标"的位置
     // ------------------------------------------------------------------
 
-    /** 射箭/弩时要瞄的点：目标身体中段（和 {@code ResidentCombatGoal#shootArrow} 一致）。 */
+    /**
+     * 射箭 / 弩（箭）时要瞄的点：**目标身体 1/3 高**（0.3.3alpha3，24 号 E）。
+     *
+     * <p>以前瞄的是身体中段（{@code bbHeight * 0.5}），和「视线判定」用的点也不一致；
+     * 主人定稿改成 1/3 高，并且弹道与视线判定共用同一个点，远距离才不容易从怪头上飞过去。</p>
+     */
     public static net.minecraft.world.phys.Vec3 aimPoint(LivingEntity target) {
         return new net.minecraft.world.phys.Vec3(
-            target.getX(), target.getY(target.getBbHeight() * 0.5D), target.getZ());
+            target.getX(), target.getY(target.getBbHeight() / 3.0D), target.getZ());
     }
 
     /** 从 {@code from} 到 {@code to} 之间有没有方块挡着（MISS = 通透）。 */
@@ -466,10 +476,12 @@ public final class ResidentCombat {
     }
 
     /**
-     * 背包里第一把**空弩（还没上弦）且背包有箭**的槽位（空闲装填用，跟弓谁优先无关）。
+     * 背包里第一把**空弩（还没上弦）且背包有可用弹药**的槽位（空闲装填用，跟弓谁优先无关）。
      *
      * <p>已经上弦的弩不算候选 —— 主人要求"把已上弦的弩视为普通物品"，
      * 不然居民会反复把它换到主手、再播一遍上弦音效。</p>
+     *
+     * <p>可用弹药 = {@link #findAmmoSlot} 的口径：先箭、后烟花火箭（0.3.3alpha2 B）。</p>
      */
     public static int findCrossbowSlot(ResidentInventory inventory) {
         for (int slot = 0; slot < ResidentInventory.SIZE; slot++) {
@@ -491,20 +503,90 @@ public final class ResidentCombat {
         return -1;
     }
 
-    /** 上弦完成：往弩里挂一支箭 + 播上弦完成音。成功返回 true。 */
+    /**
+     * 上弦完成：按原版「多重射击」的规则挑 N 发**一次**塞进弩里（C，0.3.3alpha2）。
+     *
+     * <p>以前这里写死 {@code ChargedProjectiles.of(ammo.copyWithCount(1))}，把多重射击挑出来的 3 发砍成 1 发。
+     * 现在完全照抄 1.21.1 {@code ProjectileWeaponItem#draw(weapon, ammo, shooter)} 的流程：</p>
+     * <ol>
+     *   <li>{@code processProjectileCount} 定这一轮装几发（多重射击 → 3）；</li>
+     *   <li>每发走 {@code processAmmoUse}：**和玩家一样，多重射击只消耗 1 支箭**，
+     *       第 2 发起原版不扣（{@code useAmmo} 的 {@code isExtra} 分支），这里照搬；</li>
+     *   <li>{@code ChargedProjectiles.of(list)} 一次塞进去；发射时原版 {@code shoot} 会自己按列表长度散布。</li>
+     * </ol>
+     *
+     * <p>⚠ 多重射击对**烟花火箭**同样生效：玩家装烟花时弩里就是 3 发烟花，
+     * 所以这里的弹药查找（{@link #findAmmoSlot}）先箭后烟花，装的既然是火箭，就按火箭数量挑。</p>
+     */
     public static boolean finishCrossbowLoad(ResidentEntity resident, ItemStack weapon) {
         if (!(weapon.getItem() instanceof ProjectileWeaponItem weaponItem)) {
             return false;
         }
-        ItemStack ammo = findAmmo(resident.inventory(), weaponItem, ResidentInventory.MAIN_HAND);
-        if (ammo.isEmpty()) {
+        if (!(resident.level() instanceof ServerLevel level)) {
             return false;
         }
-        weapon.set(DataComponents.CHARGED_PROJECTILES, ChargedProjectiles.of(ammo.copyWithCount(1)));
-        ammo.shrink(1);
+        int ammoSlot = findAmmoSlot(resident.inventory(), weaponItem, ResidentInventory.MAIN_HAND);
+        if (ammoSlot < 0) {
+            return false;
+        }
+        List<ItemStack> loaded = drawProjectiles(level, resident, weapon, ammoSlot);
+        if (loaded.isEmpty()) {
+            return false;
+        }
+        weapon.set(DataComponents.CHARGED_PROJECTILES, ChargedProjectiles.of(loaded));
+        // 扣减后这堆空了：和原版玩家一样把槽清掉（否则会留一个 count=0 的空栈对象）
+        if (resident.inventory().getItem(ammoSlot).isEmpty()) {
+            resident.inventory().setItem(ammoSlot, ItemStack.EMPTY);
+        }
         resident.level().playSound(null, resident.getX(), resident.getY(), resident.getZ(),
             SoundEvents.CROSSBOW_LOADING_END, SoundSource.NEUTRAL, 1.0F, 1.0F);
         return true;
+    }
+
+    /**
+     * 一次装填挑几发 —— 镜像原版 1.21.1 {@code ProjectileWeaponItem#draw}（protected static，
+     * 跨包调不到，所以照源码重写；API 调用与原版逐行对应，见 24 号 C 与 tech-log）。
+     *
+     * @return 每发都是已经**从背包扣掉**的堆叠（{@link ItemStack#split} 直接改真实栈）；空列表 = 装不上
+     */
+    private static List<ItemStack> drawProjectiles(ServerLevel level, ResidentEntity shooter,
+                                                   ItemStack weapon, int ammoSlot) {
+        ItemStack ammo = shooter.inventory().getItem(ammoSlot);
+        if (ammo.isEmpty()) {
+            return List.of();
+        }
+        int count = EnchantmentHelper.processProjectileCount(level, weapon, shooter, 1);
+        if (count <= 0) {
+            return List.of();
+        }
+        List<ItemStack> loaded = new ArrayList<>(count);
+        // 原版：第一发用背包里的真实栈，后面几发用它的副本（副本 count 也不再减，因为 isExtra 不扣）
+        ItemStack ammoCopy = ammo.copy();
+        for (int i = 0; i < count; i++) {
+            ItemStack each = useAmmo(level, weapon, i == 0 ? ammo : ammoCopy, shooter, i > 0);
+            if (each.isEmpty()) {
+                continue;
+            }
+            loaded.add(each);
+        }
+        return loaded;
+    }
+
+    /** 原版 {@code ProjectileWeaponItem#useAmmo} 的居民版：扣几支 / 无限箭的 INTANGIBLE 标记 / 不够就空手。 */
+    private static ItemStack useAmmo(ServerLevel level, ItemStack weapon, ItemStack ammo,
+                                     ResidentEntity shooter, boolean isExtra) {
+        int use = (!isExtra && !shooter.hasInfiniteMaterials())
+            ? EnchantmentHelper.processAmmoUse(level, weapon, ammo, 1)
+            : 0;
+        if (use > ammo.getCount()) {
+            return ItemStack.EMPTY;
+        }
+        if (use == 0) {
+            ItemStack one = ammo.copyWithCount(1);
+            one.set(DataComponents.INTANGIBLE_PROJECTILE, Unit.INSTANCE);
+            return one;
+        }
+        return ammo.split(use);
     }
 
     /** 主手武器掉耐久（和玩家一样：1 次攻击/1 发箭扣 1 点，走原版附魔与保护）。 */
@@ -540,19 +622,43 @@ public final class ResidentCombat {
         }
     }
 
-    /** 背包里第一份能配这把武器用的弹药（跳过武器自己所在的槽）。 */
+    /**
+     * 背包里第一份能配这把武器用的弹药（跳过武器自己所在的槽）。
+     *
+     * <p><b>0.3.3alpha2（B）：弩单独一条查找 —— 先箭、后烟花火箭。</b>
+     * 1.21.1 的 {@code CrossbowItem#getAllSupportedProjectiles()} 是 {@code ARROW_ONLY}
+     * （{@code stack.is(ItemTags.ARROWS)}），用它找弹药会让「背包只有烟花火箭」的弩永远装不上；
+     * 玩家那边 {@code Player#getProjectile} 走的是更宽的 {@code ARROW_OR_FIREWORK}。
+     * 所以弩按主人定的顺序分两轮找：箭（含荧光箭）优先，没有箭才拿烟花火箭。</p>
+     */
     public static ItemStack findAmmo(ResidentInventory inventory, ProjectileWeaponItem weapon, int weaponSlot) {
-        Predicate<ItemStack> supported = weapon.getAllSupportedProjectiles();
+        int slot = findAmmoSlot(inventory, weapon, weaponSlot);
+        return slot < 0 ? ItemStack.EMPTY : inventory.getItem(slot);
+    }
+
+    /** 可用弹药所在的槽位（-1 = 没有）。口径同 {@link #findAmmo}。 */
+    public static int findAmmoSlot(ResidentInventory inventory, ProjectileWeaponItem weapon, int weaponSlot) {
+        if (weapon instanceof CrossbowItem) {
+            int arrow = firstMatching(inventory, weaponSlot, stack -> stack.is(ItemTags.ARROWS));
+            if (arrow >= 0) {
+                return arrow;
+            }
+            return firstMatching(inventory, weaponSlot, stack -> stack.is(Items.FIREWORK_ROCKET));
+        }
+        return firstMatching(inventory, weaponSlot, weapon.getAllSupportedProjectiles());
+    }
+
+    private static int firstMatching(ResidentInventory inventory, int skipSlot, Predicate<ItemStack> matcher) {
         for (int slot = 0; slot < ResidentInventory.SIZE; slot++) {
-            if (slot == weaponSlot || !ResidentInventory.isStorageSlot(slot)) {
+            if (slot == skipSlot || !ResidentInventory.isStorageSlot(slot)) {
                 continue;
             }
             ItemStack stack = inventory.getItem(slot);
-            if (!stack.isEmpty() && supported.test(stack)) {
-                return stack;
+            if (!stack.isEmpty() && matcher.test(stack)) {
+                return slot;
             }
         }
-        return ItemStack.EMPTY;
+        return -1;
     }
 
     public static boolean hasAmmo(ResidentInventory inventory, ProjectileWeaponItem weapon, int weaponSlot) {

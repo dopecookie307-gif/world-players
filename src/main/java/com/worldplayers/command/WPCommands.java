@@ -211,6 +211,12 @@ public final class WPCommands {
                         out.append(' ');
                     }
                     out.append(work.diagnose());
+                } else if (wrapped.getGoal() instanceof com.worldplayers.resident.ai.ResidentCombatGoal combat) {
+                    // 2026-12-13：战斗细节（抓「射几发就呆立」）
+                    if (out.length() > 0) {
+                        out.append(' ');
+                    }
+                    out.append(combat.diagnose());
                 }
             }
         } catch (Throwable ignored) {

@@ -130,6 +130,8 @@ public final class ResidentHunger {
         this.tickWalk();
         this.tickLabor();
         this.tickEatingEffects(level);
+        // 逃跑进食的 5 秒冷却（0.3.3alpha3，24 号 G）：放这里，每 tick 必然推进
+        this.resident.fleeEat().tickCooldown();
         this.tickEat();
         this.tickVitals(level);
         // 饥饿 ≤30% 的限速在 applyMovementSpeed 里算，饥饿变了要立刻重算（主人 2026-11-20）
@@ -213,12 +215,14 @@ public final class ResidentHunger {
             return;
         }
         boolean inCombat = this.resident.isInCombat();
-        boolean recovering = this.resident.needsCombatRecovery();
+        // 0.3.3alpha3（24 号 G）：5 秒冷却内不算"逃跑续命"，照正常规则（战斗时禁止进食）
+        boolean recovering = this.resident.needsCombatRecovery()
+            && !this.resident.fleeEat().onCooldown();
         if (inCombat && !recovering) {
             return;
         }
-        // 低血量逃跑中：先拉开距离，安全了才停手吃东西（v0.2.11-alpha.5）
-        if (recovering && !safeEnoughToEat()) {
+        // 低血量逃跑中：**自身累计跑够 16 格**才允许吃（那条「离威胁 16 格」的门槛已删）
+        if (recovering && !this.resident.fleeEat().reached()) {
             return;
         }
         float hunger = this.resident.hunger();
@@ -228,10 +232,13 @@ public final class ResidentHunger {
         }
         boolean hurt = this.resident.getHealth() < this.resident.getMaxHealth();
         if (hurt) {
-            // 补血优先：饿着也要吃，但别每 tick 都扫背包
             if (this.hurtEatCooldown > 0) {
                 this.hurtEatCooldown--;
-                return;
+                // 0.3.3alpha7：低血量逃生**不排这个 10 秒队** —— 战斗 goal 只让居民站住等 5 秒，
+                // 错过窗口就又是一轮「逃跑→站住→没吃上→回战斗」（主人实测的「有减速有战斗但没吃」）。
+                if (!recovering) {
+                    return;
+                }
             }
         } else if (this.resident.tickCount % 20 != 0) {
             // 满血：每 20 tick 检查一次
@@ -245,27 +252,27 @@ public final class ResidentHunger {
             return;
         }
         this.foodSlot = slot;
-        this.startEating();
-        if (hurt) {
+        boolean started = this.startEating();
+        // 只有真的开始吃了才计 10 秒节流；没成功（手被占着等）下一 tick 再试
+        if (hurt && started) {
             this.hurtEatCooldown = HURT_EAT_CHECK_INTERVAL;
         }
     }
 
-    /**
-     * 逃跑途中够不够安全（离最近敌人 ≥16 格）——不够就先跑，不举食物。
-     * 和 `ResidentCombatGoal` 里停下来吃东西的距离保持一致。
-     */
-    private boolean safeEnoughToEat() {
-        java.util.List<net.minecraft.world.entity.Mob> threats =
-            com.worldplayers.resident.ai.ResidentCombat.threatsWithin(this.resident, 32.0D);
-        double nearest = Double.MAX_VALUE;
-        for (net.minecraft.world.entity.Mob threat : threats) {
-            nearest = Math.min(nearest, Math.sqrt(this.resident.distanceToSqr(threat)));
+    /** 背包里有没有任何能当饭吃的食物（逃生站位前先问这个：没饭就别站住白挨打）。 */
+    public boolean hasFoodToEat() {
+        ResidentInventory inventory = this.resident.inventory();
+        for (int slot = 0; slot < ResidentInventory.SIZE; slot++) {
+            if (usableFood(inventory.getItem(slot)) != null) {
+                return true;
+            }
         }
-        if (nearest == Double.MAX_VALUE) {
-            return true;
-        }
-        return nearest >= 16.0D;
+        return false;
+    }
+
+    /** 补血进食的节流剩余 tick（`/worldplayers diag` 用，0 = 下一 tick 就会尝试吃）。 */
+    public int hurtEatCooldownTicks() {
+        return this.hurtEatCooldown;
     }
 
     /**
@@ -356,8 +363,15 @@ public final class ResidentHunger {
     /**
      * 开始进食：食物**拿在副手**（像战斗时盾牌优先那样，需要进食时食物优先级临时提高）；
      * 战斗/逃跑中换成主手（主人 2026-11-19 要求：战斗途中主手进食，吃完才允许格挡）。
+     *
+     * <p>0.3.3alpha6 修「有饭却吃不上」：上一条 hand 可能是**正在举着的盾**（{@code ResidentEntity#tickShield}
+     * 每 tick 都会把副手盾举起来）。原版 {@code startUsingItem} 在 {@code isUsingItem()} 为真时**什么都不做**，
+     * 于是 {@code startUsingItem} 被静默丢弃、居民永远举着盾站住等饭 —— 主人现场 {@code use=minecraft:shield}
+     * 就是这个。所以抬手前先把盾（或任何非食物）放下。</p>
+     *
+     * @return true = 真的开始吃了
      */
-    private void startEating() {
+    private boolean startEating() {
         ResidentInventory inventory = this.resident.inventory();
         boolean inCombat = this.resident.isInCombat();
         int handSlot = inCombat ? ResidentInventory.MAIN_HAND : ResidentInventory.OFFHAND;
@@ -368,8 +382,13 @@ public final class ResidentHunger {
             inventory.setItem(this.foodSlot, hand);
             this.foodSlot = handSlot;
         }
+        if (this.resident.isUsingItem() && !this.resident.isEatingFood()) {
+            // 放下盾（/ 别的正在用的东西），否则下面的 startUsingItem 会被原版直接忽略
+            this.resident.stopUsingItem();
+        }
         this.resident.startUsingItem(handSlot == ResidentInventory.MAIN_HAND
             ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+        return this.resident.isEatingFood();
     }
 
     /** 一口吃完：补饥饿值（营养 × 5），并留一点点冷却，别吃完立刻又举起来。 */
@@ -381,6 +400,8 @@ public final class ResidentHunger {
         this.resident.setHunger(this.resident.hunger() + properties.nutrition() * PERCENT_PER_POINT);
         this.resident.inventoryChanged();
         this.eatCooldown = EAT_COOLDOWN_TICKS;
+        // 0.3.3alpha3（24 号 G）：逃跑途中吃的这一口 → 5 秒内不再触发「逃跑吃饭」
+        this.resident.fleeEat().finishEat();
     }
 
     /** 回血 / 饿死。 */

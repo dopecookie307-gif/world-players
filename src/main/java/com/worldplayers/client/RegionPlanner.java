@@ -1,5 +1,7 @@
 package com.worldplayers.client;
 
+import com.worldplayers.client.manual.ManualScreen;
+
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.PoseStack;

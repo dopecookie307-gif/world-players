@@ -1,5 +1,7 @@
 package com.worldplayers.client;
 
+import com.worldplayers.client.manual.ManualScreen;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.worldplayers.network.ResidentListPayload;
 import com.worldplayers.network.ZoneEmployeesPayload;

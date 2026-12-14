@@ -9,12 +9,10 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.goal.Goal;
-import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
@@ -51,13 +49,16 @@ public class ResidentCombatGoal extends Goal {
     private static final int BOW_INTERVAL = 16;
     private static final int CROSSBOW_INTERVAL = 12;
     private static final int OTHER_RANGED_INTERVAL = 20;
+    /** 弩的发射力度：**照掠夺者/骷髅的 1.6F**（0.3.3alpha4）。
+     * 之前用原版弩的 3.15F，配上 `水平 × 0.2` 的补偿会严重过头 —— 箭从目标头顶飞过去。 */
+    private static final float CROSSBOW_ARROW_POWER = 1.6F;
+    /** 弩的散布（照掠夺者 performCrossbowAttack 的 0.8F）。 */
+    private static final float CROSSBOW_INACCURACY = 0.8F;
     /** 上弦时怪的扫描半径。 */
     private static final double LOAD_SAFE_RADIUS = 3.0D;
     /** 被围判定：这个半径内有 ≥2 个威胁，且最近的比自己 4.5 格还近。 */
     private static final double CROWD_RADIUS = 5.0D;
     private static final double CROWD_DANGER = 4.5D;
-    /** 低血量逃跑时，离最近的敌人才算「安全到可以停下来吃东西」（和躲 TNT 一样跑远点）。 */
-    private static final double SAFE_EAT_DISTANCE = 16.0D;
 
     private final ResidentEntity resident;
     private LivingEntity target;
@@ -77,6 +78,8 @@ public class ResidentCombatGoal extends Goal {
     /** 放弃过的目标 id + 忽略截止 tick。 */
     private int ignoredTargetId = -1;
     private int ignoreUntil;
+    /** 逃生「跑够了、等开吃」已经站了多久（tick）：超过 3 秒还没吃上就放弃（0.3.3alpha6）。 */
+    private int eatWaitTicks;
     /** 被围判定用的威胁清单缓存（每 4 tick 重算，别每 tick 扫一遍实体表）。 */
     private List<Mob> cachedThreats = List.of();
     private int threatCacheTicks;
@@ -150,6 +153,7 @@ public class ResidentCombatGoal extends Goal {
         this.spotCooldown = 0;
         this.moveCheckTicks = 0;
         this.retryMoveCooldown = 0;
+        this.eatWaitTicks = 0;
         this.shortcut.reset();
         // 战斗移速同样走心情 / 体力档（2026-11-24 主人定稿，方案 A）
         this.resident.applyTravelSpeed();
@@ -160,6 +164,9 @@ public class ResidentCombatGoal extends Goal {
         this.target = null;
         this.resident.setTarget(null);
         this.resident.getNavigation().stop();
+        // 0.3.3alpha4：清掉 MoveControl 的直推残留（上一 tick 的 strafe 分量会一直生效，
+        // 战斗结束后居民还会顺着那个方向滑一段，看起来像「自己乱走 / 站不住」）
+        this.resident.getMoveControl().strafe(0.0F, 0.0F);
         this.shortcut.reset();
         this.resident.applyMovementSpeed(ResidentEntity.BASE_MOVEMENT_SPEED);
         this.clearShootingSpot();
@@ -190,37 +197,56 @@ public class ResidentCombatGoal extends Goal {
         if (this.equipCooldown > 0) {
             this.equipCooldown--;
         }
-        // 血量 ≤75% 且身上没有恢复效果：先脱离包围圈，到安全距离再停下吃东西；
-        // 吃完（身上有恢复效果）立刻回战斗 —— 主人 2026-11-19 要的节奏。
-        // 放在「进食中」判断**前面**：安全距离吃东西时不能被"朝目标靠近"那段带过去。
-        if (this.resident.needsCombatRecovery()) {
-            this.resident.getLookControl().setLookAt(this.target, 30.0F, 30.0F);
-            List<Mob> threats = ResidentCombat.threatsWithin(this.resident, 24.0D);
-            double nearest = this.target == null ? Double.MAX_VALUE
-                : Math.sqrt(this.resident.distanceToSqr(this.target));
-            for (Mob threat : threats) {
-                nearest = Math.min(nearest, Math.sqrt(this.resident.distanceToSqr(threat)));
-            }
-            if (nearest >= SAFE_EAT_DISTANCE) {
-                // 已经拉开距离：站住，让 ResidentHunger 开始吃
-                this.resident.getNavigation().stop();
-            } else {
-                this.resident.fleeFromCombat(threats.isEmpty() ? List.of(this.target) : threats);
-            }
-            return;
-        }
         // 进食中（v0.2.11）：不换盾、不换武器、不出手，但**保留走位**（主人要求进食期间仍能位移）。
-        // 主手进食时食物就在手上，吃完（isEatingFood 变 false）下一 tick 就会恢复举盾/攻击。
+        // 0.3.3alpha5：这一支提到「逃跑」判断**前面** —— 否则低血量站住吃的时候，上面那支
+        // 每 tick 都 `navigation.stop()` + return，怪物追上来也只会站着被砍死（主人实测现场）。
         if (this.resident.isEatingFood()) {
+            this.eatWaitTicks = 0;
             double eatDistance = Math.sqrt(this.resident.distanceToSqr(this.target));
             this.resident.getLookControl().setLookAt(this.target, 30.0F, 30.0F);
+            if (eatDistance < 2.0D) {
+                // 怪几乎贴脸：保命优先，中断这一口、交回战斗（没吃完不消耗）
+                this.resident.stopUsingItem();
+                this.resident.fleeEat().abort();
+                return;
+            }
             if (eatDistance > KEEP_AWAY) {
                 this.resident.getNavigation().moveTo(this.target, 1.0D);
             } else {
-                this.resident.getNavigation().stop();
+                // 4 格内边吃边退（进食时速度本来就是 0.2 倍，靠 MoveControl 后撤，别站住啃）
+                this.strafeAway(List.of(this.target));
             }
             return;
         }
+        // 血量 ≤75% 且身上没有恢复效果：先脱离包围圈，**自己累计跑够 16 格**就停下吃一口；
+        // 吃完（身上有恢复效果）立刻回战斗 —— 主人 2026-11-19 的节奏，2026-12-13 改成「按自身位移」。
+        if (this.resident.needsCombatRecovery() && !this.resident.fleeEat().onCooldown()) {
+            this.resident.getLookControl().setLookAt(this.target, 30.0F, 30.0F);
+            this.resident.fleeEat().beginFlee(this.resident.getX(), this.resident.getZ());
+            this.resident.fleeEat().tickTravel(this.resident.getX(), this.resident.getZ());
+            if (this.resident.fleeEat().reached()) {
+                // 跑够了：**背包里有饭才站住吃**；没饭就放弃这次逃生（0.3.3alpha5）——
+                // 站在原地等一个永远不会来的饭，只会被追死（主人报的「逃跑后呆立」）。
+                if (this.resident.hungerSystem().hasFoodToEat()) {
+                    this.resident.getNavigation().stop();
+                    // 0.3.3alpha6/7 兜底：有饭也可能吃不上（手被盾 / 别的东西占着）——
+                    // 站满 5 秒还没真的开吃就放弃，回战斗，别再当靶子。
+                    // （5 秒 > 一口的 32 tick，也给了 Hunger 那个 10 秒节流被绕过的余量）
+                    if (++this.eatWaitTicks <= 100) {
+                        return;
+                    }
+                    this.eatWaitTicks = 0;
+                }
+                this.resident.fleeEat().abort();
+            } else {
+                List<Mob> threats = ResidentCombat.threatsWithin(this.resident, 24.0D);
+                this.resident.fleeFromCombat(threats.isEmpty() ? List.of(this.target) : threats);
+                return;
+            }
+        }
+        // 不在逃生（血回上来了 / 刚吃完在 5 秒冷却里 / 没饭可吃）：清掉这次的逃生进度
+        this.resident.fleeEat().reset();
+        this.eatWaitTicks = 0;
         // 战斗时把盾牌放到副手（非战斗时不主动碰它，就是普通物品）
         if (this.resident.tickCount % 10 == 0) {
             ResidentCombat.equipShield(this.resident);
@@ -299,6 +325,15 @@ public class ResidentCombatGoal extends Goal {
             this.meleeTick(distance, holdPosition);
         } else {
             this.rangedTick(distance, holdPosition, rangedSlot, hasMelee);
+        }
+
+        // 0.3.3alpha4 兜底（主人报「射了几发就站着不动」）：
+        // 还在战斗、没在拉弓 / 上弦 / 进食、射击冷却也过了，导航却是空的 → 至少朝目标走一步。
+        // 只处理「真的什么都不会做」的状态，不碰控距 / 索敌 / 寻路的既有逻辑。
+        if (!holdPosition && this.target != null && this.rangedCooldown <= 0
+                && !this.resident.isUsingItem() && !this.resident.isEatingFood()
+                && this.resident.getNavigation().isDone() && distance > 3.0D) {
+            this.resident.getNavigation().moveTo(this.target, 1.15D);
         }
     }
 
@@ -477,7 +512,7 @@ public class ResidentCombatGoal extends Goal {
         // 只有远程武器：能射就站定射，冷却中才边退边射
         ItemStack main = this.resident.getMainHandItem();
         if (main.getItem() instanceof CrossbowItem crossbow) {
-            this.crossbowTick(nearestDistance, false, main, crossbow);
+            this.crossbowTick(nearestDistance, false, main, crossbow, hasMelee);
         } else if (main.getItem() instanceof BowItem) {
             this.bowTick(main);
         } else if (main.getItem() instanceof ProjectileWeaponItem weaponItem) {
@@ -546,7 +581,7 @@ public class ResidentCombatGoal extends Goal {
         }
 
         if (weaponItem instanceof CrossbowItem crossbow) {
-            this.crossbowTick(distance, stand, weapon, crossbow);
+            this.crossbowTick(distance, stand, weapon, crossbow, hasMelee);
         } else if (weaponItem instanceof BowItem) {
             this.bowTick(weapon);
         } else {
@@ -559,6 +594,11 @@ public class ResidentCombatGoal extends Goal {
     /** 弓：拉满 20 tick 再放；动画靠 {@code startUsingItem} 的 BOW_AND_ARROW 姿势。 */
     private void bowTick(ItemStack weapon) {
         if (this.resident.isUsingItem()) {
+            // 0.3.3alpha4：只有「手上正在用的就是这把弓」才算在拉弓；
+            // 副手举盾 / 主手吃别的东西时 isUsingItem 也是 true，以前会被误判成拉弓完成
+            if (this.resident.getUseItem() != weapon) {
+                return;
+            }
             if (!this.seesTarget) {
                 // 短暂闪断（怪在动/自己走位）先别收弓，连续看不见才收
                 if (this.lostSightTicks > 40) {
@@ -584,7 +624,8 @@ public class ResidentCombatGoal extends Goal {
     }
 
     /** 弩：上弦 → 上满挂箭 → 发射；上弦进度用原版的 useItem 计时（音效也由它播）。 */
-    private void crossbowTick(double distance, boolean stand, ItemStack weapon, CrossbowItem crossbow) {
+    private void crossbowTick(double distance, boolean stand, ItemStack weapon, CrossbowItem crossbow,
+                              boolean hasMelee) {
         if (CrossbowItem.isCharged(weapon)) {
             if (this.resident.isUsingItem()) {
                 this.stopRanged();
@@ -593,10 +634,17 @@ public class ResidentCombatGoal extends Goal {
                 return;
             }
             if (this.resident.level() instanceof ServerLevel level) {
-                crossbow.performShooting(level, this.resident, InteractionHand.MAIN_HAND, weapon, 3.15F, 1.0F, this.target);
-                ResidentCombat.wearMainHand(this.resident, 1);
+                // 0.3.3alpha4：箭用**掠夺者口径** —— 1.6F 初速 + 0.8F 散布，交回原版 performShooting
+                // （它对 target 会补 `水平 × 0.2`，和 1.6F 才是配套的，不再飞过头）。
+                // 烟花火箭走直线瞄（CrossbowFireworkShot），不受重力也不补下坠。
+                if (!CrossbowFireworkShot.fire(this.resident, weapon, this.target)) {
+                    crossbow.performShooting(level, this.resident, InteractionHand.MAIN_HAND, weapon,
+                        CROSSBOW_ARROW_POWER, CROSSBOW_INACCURACY, this.target);
+                }
             }
             this.rangedCooldown = CROSSBOW_INTERVAL;
+            // 射击也算「有动作」：不让追目标进度检测把站着射箭误判成「追不动」而放弃目标
+            this.lastAttackTick = this.resident.tickCount;
             return;
         }
 
@@ -608,8 +656,10 @@ public class ResidentCombatGoal extends Goal {
         if (this.rangedCooldown > 0) {
             return;
         }
-        // 3 格内还有怪就不拉弦（站立模式动不了，只能硬上）
-        if (!stand && ResidentCombat.threatWithin(this.resident, LOAD_SAFE_RADIUS)) {
+        // 3 格内还有怪就不拉弦（站立模式动不了，只能硬上）。
+        // 0.3.3alpha4：**手上没有近战武器时例外** —— 拉不了弦就真的什么也做不了，
+        // 会跟贴脸的怪干瞪眼（主人报的「持弩呆立」）。
+        if (!stand && hasMelee && ResidentCombat.threatWithin(this.resident, LOAD_SAFE_RADIUS)) {
             return;
         }
         if (ResidentCombat.findAmmo(this.resident.inventory(),
@@ -649,19 +699,27 @@ public class ResidentCombatGoal extends Goal {
         if (ammo.isEmpty()) {
             return;
         }
-        Arrow arrow = new Arrow(EntityType.ARROW, level);
+        // 0.3.3alpha5：按**实际箭种**建箭 —— 光灵箭要能触发发光；以前一律 `new Arrow`，
+        // 荧光箭被当成普通箭射出去（主人报「光灵箭命中不发光」）。
+        net.minecraft.world.item.ArrowItem arrowItem =
+            ammo.getItem() instanceof net.minecraft.world.item.ArrowItem item
+                ? item : (net.minecraft.world.item.ArrowItem) net.minecraft.world.item.Items.ARROW;
+        net.minecraft.world.entity.projectile.AbstractArrow arrow =
+            arrowItem.createArrow(level, ammo, this.resident, weapon);
         arrow.setOwner(this.resident);
         arrow.setPos(this.resident.getX(), this.resident.getEyeY() - 0.1D, this.resident.getZ());
-        double dx = this.target.getX() - this.resident.getX();
-        double dz = this.target.getZ() - this.resident.getZ();
+        // 0.3.3alpha4（主人要求：照骷髅 / 掠夺者）：瞄点 = 身体 1/3 高，
+        // 提前量 = 水平距离 × 0.2 —— 这是骷髅的原始口径，**必须配 1.6F 的速度**；
+        // 之前用 3.0F（玩家满弓）配 0.2，补偿是真实下坠的好几倍，所以箭都从头顶飞过去。
+        net.minecraft.world.phys.Vec3 aim = ResidentCombat.aimPoint(this.target);
+        double dx = aim.x - this.resident.getX();
+        double dz = aim.z - this.resident.getZ();
         double horizontal = Math.sqrt(dx * dx + dz * dz);
-        float velocity = power * 3.0F;
-        // 瞄怪的身体中段，并按重力补下坠（箭每 tick 掉 0.05 格；箭有 0.99 阻尼，乘 1.3 修正）
-        double flightTicks = horizontal / Math.max(0.1D, velocity);
-        double drop = 0.5D * 0.05D * flightTicks * flightTicks * 1.3D;
-        double dy = this.target.getY(this.target.getBbHeight() * 0.5D) - arrow.getY() + drop;
-        // inaccuracy 从 1.0 收到 0.2：原来的散布会让箭从怪头上飞过去
-        arrow.shoot(dx, dy, dz, velocity, 0.2F);
+        float velocity = 1.6F * power;
+        double dy = aim.y - arrow.getY() + horizontal * 0.2D;
+        // 散布保持很小（0.1~0.12）：骷髅的 6~14 度会经常打不中，主人要的是命中
+        float inaccuracy = 0.1F + this.resident.getRandom().nextFloat() * 0.02F;
+        arrow.shoot(dx, dy, dz, velocity, inaccuracy);
         if (power >= 1.0F) {
             arrow.setCritArrow(true);
         }
@@ -819,10 +877,17 @@ public class ResidentCombatGoal extends Goal {
         this.shootingSpotUntil = 0;
     }
 
-    /** 是不是"正在给弩上弦"（主手弩、未装填、使用中）。 */
+    /**
+     * 是不是"正在给弩上弦"（主手弩、未装填、使用中，而且**手上正在用的就是这把弩**）。
+     *
+     * <p>0.3.3alpha3（24 号 A3 排查 2）：口径与 {@code ResidentEntity#tickReload} 完全一致。
+     * 以前只判 {@code isUsingItem()}，副手举盾 / 主手吃别的东西时也会被当成"上弦中"，
+     * 于是战斗 goal 进「上弦不可打断」分支空转 → 表现就是呆立。</p>
+     */
     private boolean isReloading() {
         ItemStack main = this.resident.getMainHandItem();
         return this.resident.isUsingItem()
+            && this.resident.getUseItem() == main
             && main.getItem() instanceof CrossbowItem
             && !CrossbowItem.isCharged(main);
     }
@@ -837,5 +902,46 @@ public class ResidentCombatGoal extends Goal {
 
     private double reach() {
         return this.resident.getAttributeValue(Attributes.ENTITY_INTERACTION_RANGE);
+    }
+
+    /**
+     * 战斗 goal 的现场细节（{@code /worldplayers diag} 用，0.3.3alpha4）。
+     *
+     * <p>专门抓「射了几发就呆立」：把目标距离 / 视线 / 主手武器 / 是否已上弦 / 是否在拉弓 /
+     * 射击冷却 / 远程槽 / 近战槽 / 走位分量全打出来 —— 一眼就能看出卡在哪一步。</p>
+     */
+    public String diagnose() {
+        StringBuilder out = new StringBuilder("combat");
+        if (this.target == null) {
+            return out.append(" target=none").toString();
+        }
+        double distance = Math.sqrt(this.resident.distanceToSqr(this.target));
+        ItemStack main = this.resident.getMainHandItem();
+        net.minecraft.world.item.component.ChargedProjectiles charged =
+            main.get(net.minecraft.core.component.DataComponents.CHARGED_PROJECTILES);
+        out.append(" tgt=").append(this.target.getType().toShortString())
+            .append(" d=").append(String.format(java.util.Locale.ROOT, "%.1f", distance))
+            .append(" see=").append(this.seesTarget)
+            .append(" main=").append(main.getItem())
+            .append(" charged=").append(charged != null && !charged.isEmpty())
+            .append(" using=").append(this.resident.isUsingItem())
+            .append(" reload=").append(this.isReloading())
+            .append(" cd=").append(this.rangedCooldown)
+            .append(" rangedSlot=").append(ResidentCombat.bestRangedSlot(this.resident.inventory()))
+            .append(" melee=").append(ResidentCombat.hasMeleeWeapon(this.resident.inventory()))
+            .append(" navDone=").append(this.resident.getNavigation().isDone())
+            .append(" strafe=").append(this.goodForward).append('/').append(this.goodSide)
+            .append(" lostSight=").append(this.lostSightTicks)
+            // 0.3.3alpha5：正在用哪件物品 / 是否在进食 / 有没有饭 / 逃生跑了多少格
+            .append(" use=").append(this.resident.isUsingItem()
+                ? this.resident.getUseItem().getItem().toString() : "-")
+            .append(" eat=").append(this.resident.isEatingFood())
+            .append(" food=").append(this.resident.hungerSystem().hasFoodToEat())
+            .append(" hcd=").append(this.resident.hungerSystem().hurtEatCooldownTicks())
+            .append(" flee=")
+            .append(String.format(java.util.Locale.ROOT, "%.0f", this.resident.fleeEat().traveled()))
+            .append(this.resident.fleeEat().onCooldown() ? "cd"
+                : this.resident.fleeEat().reached() ? "ok" : "-");
+        return out.toString();
     }
 }

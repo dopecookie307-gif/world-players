@@ -37,12 +37,14 @@ public final class ResidentSchedule {
     public static final int FREE_WORK_TICKS = 20 * 60 * 10;
     /** 自由时间默认值：无业 20 分钟（真实值走 {@code WPServerConfig.freeIdleDurationTicks()}）。 */
     public static final int FREE_IDLE_TICKS = 20 * 60 * 20;
-    /** 游荡多久才去检测一次娱乐区：1 分钟。 */
-    public static final int STROLL_CHECK_TICKS = 20 * 60;
-    /** 去娱乐要留足的时间：游荡 1 分钟 + 娱乐 5 分钟 = 6 分钟。 */
-    public static final int MIN_FOR_ENTERTAINMENT = 20 * 60 * 6;
-    /** 最远 128 格（14 号文档 2.13）。 */
-    private static final double MAX_ENTERTAINMENT_DISTANCE = 128.0D;
+    /** 游荡多久才去选区（0.3.4alpha9 主人确认版：实际先游荡 30 秒再选）。 */
+    public static final int STROLL_CHECK_TICKS = 20 * 30;
+    /** 外出选区的最大距离（128 格，主人 2026-12-15 拍板）。 */
+    private static final double MAX_OUTING_DISTANCE = 128.0D;
+    /** 自订区域进区事件时长：10 秒（主人 2026-12-15 拍板）。 */
+    public static final int CUSTOM_EVENT_TICKS = 20 * 10;
+    /** 外出通勤超时兜底：3 分钟（goal 没启动 / 走不到时回游荡）。 */
+    private static final int OUTING_PLAN_TIMEOUT = 20 * 180;
     /** 工作区缓存刷新间隔。 */
     private static final int ZONE_CACHE_TICKS = 40;
 
@@ -62,14 +64,19 @@ public final class ResidentSchedule {
     private int workTicks;
     /** 这一轮自由时间已经用了多少 tick。 */
     private int freeTicks;
-    /** 当前游荡段已经多久（满 1 分钟去检测娱乐区）。 */
+    /** 当前游荡段已经多久（满 30 秒去选区）。 */
     private int strollTicks;
-    /** 已经决定去娱乐、正在路上（通勤不计自由时间）。 */
-    private boolean entertainPlanned;
-    /** 去娱乐的路上已经多久（超时兜底，防止 goal 因别的原因不启动时卡死）。 */
-    private int entertainPlanTicks;
+    /** 自由时间外出计划（0.3.4alpha9）：随机选中的自订 / 娱乐 / 基地区域。 */
+    private boolean outingPlanned;
     @Nullable
-    private WorkZone entertainmentTarget;
+    private WorkZone outingTarget;
+    /** 外出通勤已经多久（超时兜底，防止 goal 因别的原因不启动时卡死）。 */
+    private int outingPlanTicks;
+    /** 是否已经抵达外出目标（抵达那一刻 +5% 心情，每次外出只给一次）。 */
+    private boolean outingArrived;
+    private boolean outingRewarded;
+    /** 抵达后事件已经进行了多久（基地没触发存取时的兜底）。 */
+    private int outingEventTicks;
     /** 日程要求回床睡觉（体力满之前不结束）。 */
     private boolean sleepRequested;
     /** 工作区缓存。 */
@@ -114,40 +121,90 @@ public final class ResidentSchedule {
         return this.phase == Phase.WORK;
     }
 
-    /** 日程挑好的娱乐区（没挑好 = null）。 */
+    /** 日程挑好的外出目标（自订 / 娱乐 / 基地；没挑好 = null）。 */
+    @Nullable
+    public WorkZone outingTarget() {
+        return this.outingPlanned ? this.outingTarget : null;
+    }
+
+    /** 日程挑好的娱乐区（只有目标是娱乐区时才返回；娱乐 goal 用）。 */
     @Nullable
     public WorkZone entertainmentTarget() {
-        return this.entertainPlanned ? this.entertainmentTarget : null;
+        WorkZone target = this.outingTarget();
+        return target != null && target.isEntertainment() ? target : null;
     }
 
-    /** 娱乐 goal 答应去（离开游荡阶段，通勤不计时间）。 */
+    /** 日程挑好的「可逗留」区域：娱乐区或自订区域（娱乐 goal 复用来自订区域 10 秒事件）。 */
+    @Nullable
+    public WorkZone leisureTarget() {
+        WorkZone target = this.outingTarget();
+        return target != null && (target.isEntertainment() || target.isCustom()) ? target : null;
+    }
+
+    /** 娱乐 / 外出 goal 答应去（离开游荡阶段）。 */
     public void onEntertainmentStarted() {
-        this.entertainPlanned = true;
-        this.entertainPlanTicks = 0;
+        this.outingPlanned = true;
+        this.outingPlanTicks = 0;
         this.strollTicks = 0;
     }
 
-    /** 已抵达娱乐区：从这一刻起自由时间照常计时（14 号文档 3.9）。 */
+    /** 已抵达外出目标：立刻给 +5% 心情（每次外出只给一次，娱乐被打断回去继续不重复给）。 */
     public void onEntertainmentArrived() {
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
-        this.entertainPlanTicks = 0;
+        if (this.outingArrived) {
+            return;
+        }
+        this.outingArrived = true;
+        this.outingPlanTicks = 0;
+        this.outingEventTicks = 0;
+        if (!this.outingRewarded) {
+            this.outingRewarded = true;
+            this.resident.setMood(this.resident.mood() + 5.0F);
+        }
     }
 
-    /** 娱乐 goal 放弃（去不了 / 区没了）：回到游荡，1 分钟后再试。 */
+    /** 自由时间基地存取的 goal 结束时调用：只结束对应的那次基地外出（不误清其它计划）。 */
+    public void onOutingFinishedFromGoal() {
+        WorkZone target = this.outingTarget();
+        if (target != null && target.isBase()) {
+            this.clearOuting();
+            this.strollTicks = 0;
+        }
+    }
+
+    /** 外出失败（去不了 / 区没了）：回到游荡，30 秒后再选。 */
     public void failEntertainmentPlan() {
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
-        this.entertainPlanTicks = 0;
+        this.clearOuting();
         this.strollTicks = 0;
     }
 
-    /** 娱乐 goal 结束（5 分钟到 / 被打断）：回到游荡 1 分钟 → 再检测。 */
+    /** 外出事件正常结束（娱乐到点 / 自订 10 秒到 / 基地存取结束）：回游荡重新计时。 */
     public void onEntertainmentEnded() {
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
-        this.entertainPlanTicks = 0;
+        this.clearOuting();
         this.strollTicks = 0;
+    }
+
+    /**
+     * 外出被打断（战斗 / 社交 / 跟随等）：
+     * 娱乐区保持计划、回去继续（+5% 不重复给）；自订 / 基地被打断则回游荡，30 秒后重新选区。
+     */
+    public void onOutingInterrupted() {
+        WorkZone target = this.outingTarget();
+        if (target != null && target.isEntertainment()) {
+            this.outingPlanTicks = 0;
+            this.strollTicks = 0;
+            return;
+        }
+        this.failEntertainmentPlan();
+    }
+
+    /** 清空外出计划（所有字段一起清；下次选区从头开始）。 */
+    private void clearOuting() {
+        this.outingPlanned = false;
+        this.outingTarget = null;
+        this.outingPlanTicks = 0;
+        this.outingArrived = false;
+        this.outingRewarded = false;
+        this.outingEventTicks = 0;
     }
 
     // ------------------------------------------------------------------
@@ -167,19 +224,16 @@ public final class ResidentSchedule {
         switch (phase) {
             case WORK -> {
                 this.workTicks = 0;
-                this.entertainPlanned = false;
-                this.entertainmentTarget = null;
+                this.clearOuting();
             }
             case FREE -> {
                 this.freeTicks = 0;
                 this.strollTicks = 0;
-                this.entertainPlanned = false;
-                this.entertainmentTarget = null;
+                this.clearOuting();
             }
             case SLEEP -> {
                 this.sleepRequested = true;
-                this.entertainPlanned = false;
-                this.entertainmentTarget = null;
+                this.clearOuting();
             }
         }
     }
@@ -191,8 +245,7 @@ public final class ResidentSchedule {
             case FREE -> {
                 this.freeTicks = 0;
                 this.strollTicks = 0;
-                this.entertainPlanned = false;
-                this.entertainmentTarget = null;
+                this.clearOuting();
             }
             case SLEEP -> this.sleepRequested = true;
         }
@@ -253,8 +306,7 @@ public final class ResidentSchedule {
         if (!hadWork && this.hasWork && this.phase == Phase.FREE) {
             this.phase = Phase.WORK;
             this.workTicks = 0;
-            this.entertainPlanned = false;
-            this.entertainmentTarget = null;
+            this.clearOuting();
         }
         // 工作被撤 / 工作区被删：立刻进自由时间（规则 5）
         // 2026-11-23 第 10 轮（14 号文档问题清单）：**今日工作累计清零**（视为今日工作结束；
@@ -309,45 +361,63 @@ public final class ResidentSchedule {
     // ------------------------------------------------------------------
 
     private void tickFree(ServerLevel level) {
-        // 正在去娱乐区的路上：通勤**不减少**自由时间（规则 8）
-        if (this.entertainPlanned) {
-            if (this.entertainmentTarget == null
-                    || WorkZoneData.get(level).findByKey(this.entertainmentTarget.key()) == null) {
-                this.failEntertainmentPlan();
-                return;
-            }
-            // 兜底：3 分钟还没开始娱乐（goal 没启动 / 走不到），就当这次失败，回游荡重来
-            if (++this.entertainPlanTicks > 20 * 180) {
-                this.failEntertainmentPlan();
-            }
-            return;
-        }
-        // 游荡 / 娱乐 / 战斗：自由时间**持续计时**（规则 9、10）
+        // 自由时间**通勤也照常倒计时**（0.3.4alpha9 主人确认版）
         this.freeTicks++;
         if (this.freeTicks >= this.freeDuration()) {
             this.enterSleep(level);
             return;
         }
-        // 娱乐中：计时已计入，结束由娱乐 goal 通知
-        if (ResidentJobs.ENTERTAINING.equals(this.resident.activityKey())) {
+        // 有外出计划：处理抵达 / 超时 / 区域被删
+        if (this.outingPlanned) {
+            WorkZone outing = this.outingTarget;
+            if (outing == null || WorkZoneData.get(level).findByKey(outing.key()) == null) {
+                this.failEntertainmentPlan();
+                return;
+            }
+            if (!this.outingArrived) {
+                // 兜底：3 分钟还没开始外出事件（goal 没启动 / 走不到）→ 当这次失败，回游荡重来
+                if (++this.outingPlanTicks > OUTING_PLAN_TIMEOUT) {
+                    this.failEntertainmentPlan();
+                    return;
+                }
+                // 抵达检测统一在这里：一走进目标区域就 +5% 心情（每次外出只给一次）
+                if (outing.inWorkRangeBody(this.resident)) {
+                    this.onEntertainmentArrived();
+                }
+                return;
+            }
+            // 自订区域：离开就作废（10 秒重新计时）
+            if (outing.isCustom() && !outing.inWorkRangeBody(this.resident)) {
+                this.failEntertainmentPlan();
+                return;
+            }
+            // 基地：抵达后 10 秒还没人触发存取（冷却 / goal 被别的事占着）→ 这趟作废，回游荡
+            if (outing.isBase() && ++this.outingEventTicks > 20 * 10) {
+                com.worldplayers.resident.ai.ResidentBaseAccessGoal access =
+                    com.worldplayers.resident.ai.ResidentBaseAccessGoal.find(this.resident);
+                if (access == null || !access.isRequestedOrRunning()) {
+                    this.failEntertainmentPlan();
+                }
+            }
             return;
         }
+        // 战斗中不选新的外出目标
         if (this.resident.isInCombat()) {
             return;
         }
-        // 游荡满 1 分钟 → 检测要不要去娱乐
+        // 游荡满 30 秒 → 128 格内等权随机选一个自订 / 娱乐 / 基地区域
         if (++this.strollTicks < STROLL_CHECK_TICKS) {
             return;
         }
         this.strollTicks = 0;
-        if (this.remainingFreeTicks() < MIN_FOR_ENTERTAINMENT) {
-            return;
-        }
-        // 2026-11-23 主人定：**心情满也照常按日程去娱乐**（旧的「≥90 不去」作废）
-        WorkZone zone = this.findEntertainment(level);
+        WorkZone zone = this.pickOuting(level);
         if (zone != null) {
-            this.entertainmentTarget = zone;
-            this.entertainPlanned = true;
+            this.outingTarget = zone;
+            this.outingPlanned = true;
+            this.outingPlanTicks = 0;
+            this.outingArrived = false;
+            this.outingRewarded = false;
+            this.outingEventTicks = 0;
         }
     }
 
@@ -356,37 +426,86 @@ public final class ResidentSchedule {
         this.phase = Phase.FREE;
         this.freeTicks = 0;
         this.strollTicks = 0;
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
+        this.clearOuting();
     }
 
     /**
-     * 挑一个娱乐区：**所有已保存的娱乐区**里，取 128 格内最近的那个
-     * （主人 2026-11-23：先按「所有已保存」找，再加 128 格限制；找不到就继续游荡）。
+     * 随机选一个外出目标（0.3.4alpha9 主人确认版）：
+     * 128 格内、已加载、可达；自订 / 娱乐 / 基地**等权**；排除居民当前所在区域；
+     * x 与 z 都为 1 的自订区域不选；基地与绑定基地存取共用 30 秒冷却。
      */
     @Nullable
-    private WorkZone findEntertainment(ServerLevel level) {
-        WorkZone best = null;
-        double bestDistance = MAX_ENTERTAINMENT_DISTANCE * MAX_ENTERTAINMENT_DISTANCE;
+    private WorkZone pickOuting(ServerLevel level) {
+        java.util.List<WorkZone> candidates = new java.util.ArrayList<>();
+        double max = MAX_OUTING_DISTANCE * MAX_OUTING_DISTANCE;
         for (WorkZone zone : WorkZoneData.get(level).zones()) {
-            if (!zone.isEntertainment()) {
+            if (!(zone.isCustom() || zone.isEntertainment() || zone.isBase())) {
                 continue;
             }
-            double distance = zone.box().distanceToSqr(this.resident.position());
-            if (distance <= bestDistance) {
-                bestDistance = distance;
-                best = zone;
+            if (zone.containsBody(this.resident)) {
+                continue;
+            }
+            if (zone.isCustom()) {
+                int sizeX = zone.max().getX() - zone.min().getX() + 1;
+                int sizeZ = zone.max().getZ() - zone.min().getZ() + 1;
+                if (sizeX == 1 && sizeZ == 1) {
+                    continue;
+                }
+            }
+            if (zone.box().distanceToSqr(this.resident.position()) > max) {
+                continue;
+            }
+            if (!level.hasChunkAt(zone.min()) || !level.hasChunkAt(zone.max())) {
+                continue;
+            }
+            if (zone.isBase()
+                    && com.worldplayers.domain.service.BaseAccessTracker.inCooldown(this.resident, level)) {
+                continue;
+            }
+            candidates.add(zone);
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        java.util.Collections.shuffle(candidates,
+            new java.util.Random(this.resident.getRandom().nextLong()));
+        // 可达：寻路验一次（最多验 16 个，避免大殖民地时卡顿）；能到的记下来再等权抽
+        java.util.List<WorkZone> reachable = new java.util.ArrayList<>();
+        int checks = 0;
+        for (WorkZone zone : candidates) {
+            if (checks++ >= 16) {
+                break;
+            }
+            BlockPos arrival = com.worldplayers.resident.ai.ResidentWorkGoal.zoneArrivalTarget(level, zone);
+            if (arrival == null) {
+                continue;
+            }
+            net.minecraft.world.level.pathfinder.Path path =
+                this.resident.getNavigation().createPath(arrival, 1);
+            if (path != null && path.canReach()) {
+                reachable.add(zone);
             }
         }
-        return best;
+        if (reachable.isEmpty()) {
+            return null;
+        }
+        return reachable.get(this.resident.getRandom().nextInt(reachable.size()));
     }
 
     /** 回床休息（规则 14）：有床就回去睡到体力满；没床（流浪）直接开下一轮。 */
     private void enterSleep(ServerLevel level) {
+        // 0.3.4alpha9：自由时间结束立刻取消外出 / 存取 / 娱乐 / 通勤、清状态（关箱交给存取 goal 的 stop）
+        this.resident.clearWorkActivity();
+        this.resident.clearCommute();
+        com.worldplayers.resident.ai.ResidentBaseAccessGoal access =
+            com.worldplayers.resident.ai.ResidentBaseAccessGoal.find(this.resident);
+        if (access != null) {
+            access.cancel();
+        }
+        this.clearOuting();
+        this.strollTicks = 0;
         this.phase = Phase.SLEEP;
         this.sleepRequested = true;
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
         BlockPos bed = this.resident.bedPos();
         if (bed != null && isRealBed(level, bed)) {
             // 走到床边交给 tickBedReturn / 通勤 goal
@@ -402,8 +521,7 @@ public final class ResidentSchedule {
         this.workTicks = 0;
         this.freeTicks = 0;
         this.strollTicks = 0;
-        this.entertainPlanned = false;
-        this.entertainmentTarget = null;
+        this.clearOuting();
         this.phase = this.hasWork ? Phase.WORK : Phase.FREE;
     }
 

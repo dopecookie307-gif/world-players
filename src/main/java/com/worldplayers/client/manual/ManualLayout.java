@@ -69,21 +69,44 @@ public final class ManualLayout {
     public static final int TAB_RENDER = 1;
     /** 成员列表：招募新成员 + 已招募居民清单。 */
     public static final int TAB_MEMBERS = 2;
-    public static final int TAB_COUNT = 3;
+    /** 基地仓储：殖民地物品 / 基地 / 独立工作方块（基地阶段 1，0.3.4alpha4）。 */
+    public static final int TAB_STORAGE = 3;
+    public static final int TAB_COUNT = 4;
 
-    public static final String[] TAB_IDS = {"region", "render", "members"};
+    public static final String[] TAB_IDS = {"region", "render", "members", "storage"};
     /** 侧边栏栏位名：走语言文件（zh_cn / en_us）。 */
     public static final String[] TAB_KEYS = {
         "gui.worldplayers.manual.tab.region",
         "gui.worldplayers.manual.tab.render",
-        "gui.worldplayers.manual.tab.members"
+        "gui.worldplayers.manual.tab.members",
+        "gui.worldplayers.manual.tab.storage"
     };
     public static final ResourceLocation[] TAB_ICONS = {
         ResourceLocation.withDefaultNamespace("textures/item/map.png"),
         ResourceLocation.withDefaultNamespace("textures/item/writable_book.png"),
         // 成员列表：图标画的是玩家头颅**物品**（不用死贴图路径），材质包换头颅模型时跟着变
-        ResourceLocation.withDefaultNamespace("textures/item/player_head.png")
+        ResourceLocation.withDefaultNamespace("textures/item/player_head.png"),
+        // 基地仓储：图标画箱子物品（同样走物品渲染，见 ManualSidebar#drawTab）
+        ResourceLocation.withDefaultNamespace("textures/block/chest.png")
     };
+    /**
+     * 侧边栏默认顺序（主人 2026-12-13 定）：**基地仓储默认排第二**。
+     * 旧配置里没有 storage 时按这个顺序插位，不把玩家改过的顺序打乱。
+     */
+    public static final int[] TAB_DEFAULT_ORDER = {TAB_REGION, TAB_STORAGE, TAB_RENDER, TAB_MEMBERS};
+
+    // ---- 「基地仓储」页（基地阶段 1） ----
+    /** 页顶三块大按钮：全宽、居左文字、纵向排列。 */
+    public static final int STORAGE_MARGIN = 12;
+    public static final int STORAGE_BUTTON_TOP = 10;
+    public static final int STORAGE_BUTTON_H = 22;
+    public static final int STORAGE_BUTTON_GAP = 4;
+    /** 按钮下方的内容区起点（3 块按钮 + 间距 + 8 留白）。 */
+    public static final int STORAGE_LIST_TOP =
+        STORAGE_BUTTON_TOP + 3 * STORAGE_BUTTON_H + 2 * STORAGE_BUTTON_GAP + 8;
+    public static final int STORAGE_ROW = 20;
+    /** 「登记工作方块」按钮（独立工作方块子页顶端）。 */
+    public static final int STORAGE_ACTION_H = 20;
     public static final ResourceLocation ICON_PEN =
         ResourceLocation.withDefaultNamespace("textures/item/feather.png");
 

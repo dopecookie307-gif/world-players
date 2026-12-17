@@ -54,11 +54,14 @@ public class ManualScreen extends Screen {
     private int pendingTab = -1;
     /** 打开时想直接进入哪个工作区类型子类（null = 类型列表）。 */
     private String pendingZoneType;
+    /** 区域子类页返回时是否回「基地仓储」栏（从基地仓储的「基地 >」进来的）。 */
+    private boolean regionBackToStorage;
 
     final ManualSidebar sidebar;
     private final ManualMemberPage memberPage;
     private final ManualZonePage zonePage;
     private final ManualRenderPage renderPage;
+    private final ManualStoragePage storagePage;
 
     public ManualScreen() {
         this(-1, null);
@@ -69,15 +72,21 @@ public class ManualScreen extends Screen {
     }
 
     public ManualScreen(int initialTab, String initialZoneType) {
+        this(initialTab, initialZoneType, false);
+    }
+
+    public ManualScreen(int initialTab, String initialZoneType, boolean regionBackToStorage) {
         super(Component.translatable("gui.worldplayers.manual.title"));
         this.ui = new ManualUi(this);
         this.sidebar = new ManualSidebar(this);
         this.memberPage = new ManualMemberPage(this);
         this.zonePage = new ManualZonePage(this);
         this.renderPage = new ManualRenderPage(this);
+        this.storagePage = new ManualStoragePage(this);
         this.sidebar.loadOrder();
         this.pendingTab = initialTab;
         this.pendingZoneType = initialZoneType;
+        this.regionBackToStorage = regionBackToStorage;
     }
 
     /** 供子页面读取字体。 */
@@ -110,10 +119,46 @@ public class ManualScreen extends Screen {
         minecraft.setScreen(new ManualScreen(TAB_MEMBERS));
     }
 
+    /** 物品允许页返回：开在「基地仓储 → 所有物品」页（2026-12-15 晚）。 */
+    public static void openStorage() {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.setScreen(new ManualScreen(TAB_STORAGE));
+    }
+
     /** 从工作区详情页返回：开在「区域选择」页，并回到对应的类型子类。 */
     public static void openRegion(@javax.annotation.Nullable String zoneType) {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.setScreen(new ManualScreen(TAB_REGION, zoneType));
+    }
+
+    /** 从「基地仓储 → 基地 >」打开的区域子类：返回时回基地仓储栏。 */
+    public static void openRegion(@javax.annotation.Nullable String zoneType, boolean backToStorage) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.setScreen(new ManualScreen(TAB_REGION, zoneType, backToStorage));
+    }
+
+    /** 当前区域子类页是不是从基地仓储进来的。 */
+    boolean regionBackToStorage() {
+        return this.regionBackToStorage;
+    }
+
+    /** 「基地仓储 → 基地 >」：切到区域选择的基地子类列表。 */
+    void openBaseListFromStorage() {
+        this.regionBackToStorage = true;
+        this.currentTab = TAB_REGION;
+        this.zonePage.enterZoneType(com.worldplayers.resident.WorkZone.TYPE_BASE);
+    }
+
+    /** 区域子类页的「返回」：从基地仓储进来的回基地仓储，否则回类型列表。 */
+    private void backFromZoneSubPage() {
+        if (this.regionBackToStorage) {
+            this.regionBackToStorage = false;
+            this.zonePage.backToTypeList();
+            this.currentTab = TAB_STORAGE;
+            this.storagePage.onOpen();
+            return;
+        }
+        this.zonePage.backToTypeList();
     }
 
     /** 类型 → 物品图标（详情页 / 区域规划器共用）。 */
@@ -160,6 +205,10 @@ public class ManualScreen extends Screen {
         }
         // 扫一遍农田区域的作物，给清单右下角的小图标用（内部有 500ms 节流）
         ZoneStore.refreshCrops();
+        // 基地仓储：打开到这一页时请服务端重发一份基地快照（基地阶段 1，0.3.4alpha4）
+        if (this.currentTab == TAB_STORAGE) {
+            this.storagePage.onOpen();
+        }
         // 成员列表：每次打开手册都让服务端补发一份最新成员（招募/死亡/绑定都会变）
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(
             new com.worldplayers.network.BedBindPayload(
@@ -241,6 +290,10 @@ public class ManualScreen extends Screen {
         }
         if (this.currentTab == TAB_RENDER) {
             this.renderPage.render(guiGraphics);
+            return;
+        }
+        if (this.currentTab == TAB_STORAGE) {
+            this.storagePage.render(guiGraphics, pageX, pageY);
         }
     }
 
@@ -386,10 +439,10 @@ public class ManualScreen extends Screen {
         float pageX = this.toPageX(mouseX);
         float pageY = this.toPageY(mouseY);
 
-        // 工作区子类页：左上角 ← 返回类型列表（按钮音效）
+        // 工作区子类页：左上角 ← 返回（从基地仓储进来的回基地仓储；按钮音效）
         if (this.zonePage.isInSubPage() && isOverSubBack(mouseX, mouseY)) {
             this.playButtonClick();
-            this.zonePage.backToTypeList();
+            this.backFromZoneSubPage();
             return true;
         }
 
@@ -399,7 +452,11 @@ public class ManualScreen extends Screen {
         }
 
         // 侧边栏（编辑按钮 + 栏位）：只存在于类型列表视图
+        int beforeTab = this.currentTab;
         if (!this.zonePage.isInSubPage() && this.sidebar.handleClick(pageX, pageY)) {
+            if (this.currentTab != beforeTab && this.currentTab == TAB_STORAGE) {
+                this.storagePage.onOpen();
+            }
             return true;
         }
 
@@ -411,6 +468,14 @@ public class ManualScreen extends Screen {
         // 「成员列表」页
         if (this.currentTab == TAB_MEMBERS) {
             if (this.memberPage.handleClick(pageX, pageY)) {
+                return true;
+            }
+            return super.mouseClicked(mouseX, mouseY, button);
+        }
+
+        // 「基地仓储」页（基地阶段 1，0.3.4alpha4）
+        if (this.currentTab == TAB_STORAGE) {
+            if (this.storagePage.handleClick(pageX, pageY)) {
                 return true;
             }
             return super.mouseClicked(mouseX, mouseY, button);
@@ -436,6 +501,9 @@ public class ManualScreen extends Screen {
         if (this.currentTab == TAB_MEMBERS && this.memberPage.scroll(pageX, pageY, scrollY)) {
             return true;
         }
+        if (this.currentTab == TAB_STORAGE && this.storagePage.scroll(pageX, pageY, scrollY)) {
+            return true;
+        }
         if (this.currentTab == TAB_REGION && this.zonePage.scrollZoneList(pageX, pageY, scrollY)) {
             return true;
         }
@@ -453,6 +521,9 @@ public class ManualScreen extends Screen {
             return true;
         }
         if (this.currentTab == TAB_MEMBERS && this.memberPage.drag(pageX, pageY)) {
+            return true;
+        }
+        if (this.currentTab == TAB_STORAGE && this.storagePage.drag(pageX, pageY)) {
             return true;
         }
         if (this.currentTab == TAB_REGION && this.zonePage.dragZone(pageX, pageY)) {
@@ -478,6 +549,9 @@ public class ManualScreen extends Screen {
         if (this.currentTab == TAB_MEMBERS && this.memberPage.release(pageX, pageY)) {
             return true;
         }
+        if (this.currentTab == TAB_STORAGE && this.storagePage.release()) {
+            return true;
+        }
         if (this.currentTab == TAB_REGION && this.zonePage.releaseZone(pageX, pageY)) {
             return true;
         }
@@ -493,7 +567,7 @@ public class ManualScreen extends Screen {
         // E / ESC：工作区子类页先返回类型列表；类型列表页关闭手册（都不发声）
         if (keyCode == GLFW.GLFW_KEY_E || keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (this.zonePage.isInSubPage()) {
-                this.zonePage.backToTypeList();
+                this.backFromZoneSubPage();
                 return true;
             }
             this.onClose();

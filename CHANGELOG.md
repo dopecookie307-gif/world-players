@@ -2,6 +2,428 @@
 
 All notable changes to World Players. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [0.4.0] — 2026-12-17
+
+> 0.3.4alpha1 ~ alpha18 的收口版本（逐条见下方 alpha 记录）。
+
+### 新增
+
+- **蓝图**：可将区域内的方块导出为蓝图（.nbt）。
+- **基地系统**：框选基地后自动登记容器与工作方块，居民会在基地里自行存放背包中的物资、升级装备、并按需取用或合成工具。
+- **物品黑白名单**：用以控制居民能从基地拿走的物品、以及允许哪些食物。
+- **互动 HUD**：不需要手册也能直接控制居民的行为。
+- **水桶**：居民现在会使用水桶落地水避免摔落伤害以及扑灭自身的火焰。
+- **登出**：流浪的居民现在在死亡后会弹出离开了游戏的信息。
+- **箭矢穿透**：居民的箭矢将会穿透其他居民。
+
+### 修复
+
+- **无敌盾牌**：居民使用盾牌的防御范围从面前的270°改为180°；在居民攻击时，盾牌不再同时防御攻击。
+- **弓箭命中**：修复了居民使用弓时箭矢无法命中生物的bug。
+
+### 英文摘要 (English summary)
+
+- Added blueprints, the base system (auto-registered containers and workstations, storage / gear upgrades / taking and crafting on demand), item allow/deny lists, the interaction HUD, water buckets, a "left the game" notice for wandering residents, and arrow pass-through for resident arrows.
+- Fixed shield defense (270° → 180° in front, and no blocking while attacking) and bow accuracy (resident bow arrows now hit their targets).
+
+## [0.3.4alpha18] — 2026-12-17
+
+### 修复 / Fixed
+
+- **居民弓射不中敌人**：弓的弹道一直沿用骷髅的固定提前量「水平距离 × 0.2」，而箭速只有 1.6F，
+  1.6 的箭飞 10 格只下坠约 0.6 格，多抬出的 1 格多让箭在平地都从目标头顶上方掠过——目标矮一点 / 站得低一点就全飞过头。
+  现在改为**按实际箭速反解弹道**（与原版箭相同的逐 tick 物理：速度 ×0.99、每 tick 下坠 0.05），
+  不管距离和高低差，箭都在瞄点（身体 1/3 高）经过目标。
+- 「simpleShotTick」共用同一套发射函数，一起受益。
+- 诊断日志：`[wp-arrow] shoot`（出生点 / 瞄点 / 距离 / 初速）、`block`（箭落点）、`impact` / `hurt` 继续保留，验证通过后删。
+
+### 英文摘要 (English summary)
+
+- Fixed resident bows never hitting: the old aim used the skeleton's fixed lead (`horizontal distance × 0.2`) with
+  only 1.6F arrow speed, which lifted arrows more than a block over the target's head. Arrows now use a true
+  ballistic solve against the vanilla arrow physics, so they pass through the aim point at any distance or height
+  difference. Shared with the generic ranged path.
+- Added `[wp-arrow] shoot` / `block` diagnostic lines (kept until the next live test confirms the fix).
+
+## [0.3.4alpha17] — 2026-12-17
+
+### 修复 / Fixed
+
+- **牧场达到上限后不繁殖也不屠宰（站着挂机）**：动物数量正好等于 `animalMax` 时，繁殖因 `>= 上限` 被跳过、
+  屠宰因 `<= 上限` 被跳过 → 只剩「剪毛等 60 秒」循环。现在只有**超过上限**才跳过繁殖；等于上限时仍喂一轮
+  （繁殖后超编 → 屠宰压回上限），牧场恢复「剪毛 → 繁殖 → 屠宰」循环。
+- **牧场缺饲料时不再悄悄跳过**：`findFeedTarget` 不再先过滤背包有没有饲料；缺饲料会走「缺饲料」聊天池，
+  不再什么都不说、什么都不做。
+- **居民弓箭命中排查 / 友军穿透**：`ProjectileImpactEvent` 里居民箭矢命中其它生物时清零目标受击无敌帧并写
+  `[wp-arrow]` 诊断日志（命中对象 / 无敌帧 / 是否举盾 / 血量）；命中己方居民时取消碰撞、箭继续飞
+  （不误伤、也不会被己方盾牌弹开）。
+
+### 英文摘要 (English summary)
+
+- Fixed ranches going idle when the animal count equals `animalMax`: breeding was skipped at `>= max` while
+  butchering was skipped at `<= max`, leaving only the 60-second shear wait loop. Breeding now only skips when
+  over the cap, so the ranch resumes its breed-then-butcher cycle.
+- Missing feed now goes through the "no feed" chat instead of being silently skipped.
+- Resident arrows now pass through friendly residents (no friendly fire / no deflection from ally shields), reset
+  the target's hurt invulnerability before impact, and print `[wp-arrow]` diagnostic lines for troubleshooting.
+
+## [0.3.4alpha16] — 2026-12-17
+
+### 修复 / Fixed
+
+- **居民弓箭命中却被弹开 / 不造成伤害**：多个居民或连续射击同一目标时，原版受击无敌帧把后续箭判成
+  `amount <= lastHurt` → `hurt` 返回 false → 箭被弹开（deflect）、不造成伤害（光灵箭也不发光）。
+  现在监听 `LivingIncomingDamageEvent`：箭的 owner 是居民时先把目标 `invulnerableTime` 清零，
+  每一支命中的居民箭都正常结算伤害；玩家 / 怪物之间的箭仍按原版无敌帧。
+
+### 英文摘要 (English summary)
+
+- Fixed resident arrows being deflected with no damage when several arrows hit the same target in quick
+  succession: for arrows owned by residents, the target's hurt invulnerability timer is cleared before damage
+  is resolved, so every arrow that hits deals damage (spectral arrows glow again too). Player/mob arrows keep
+  vanilla invulnerability rules.
+
+## [0.3.4alpha15] — 2026-12-17
+
+### 修复 / Fixed
+
+- **水桶用完滞留主手**：落地水 / 自燃灭火后不再立刻把水桶收回背包、也不再自动换回原主手物品；
+  水桶留在主手，直到需要主手做别的行动才切换。原主手物品留在水桶原来的槽位 / 背包里。
+  落地放水 → 4 tick 后收走水 → 铁桶音效保持原样。
+- **坠落提前拿桶**：坠落超过 4 格时就把水桶换到主手（不用等落地瞬间）。
+- **盾牌防御 270° → 面前 180°**：只挡正面半圈（`ResidentCombatBody.blocksFromFront`，带单测）。
+- **攻击瞬间降盾**：居民挥出攻击的瞬间把盾降下（约 6 tick 的挥击时间），
+  不再一边攻击一边保持几乎绝对防御。
+
+### 英文摘要 (English summary)
+
+- Water buckets now linger in the main hand after use (both fall-water and self-extinguish) instead of returning
+  to the inventory immediately; the previous main-hand item stays in the bucket's old slot. The bucket is also
+  pulled into the main hand while falling more than 4 blocks.
+- Shield block arc changed from 270° to a 180° front arc, and the shield is lowered for ~6 ticks when a resident
+  swings an attack (no more near-absolute defense while attacking).
+
+## [0.3.4alpha14] — 2026-12-17
+
+### 修复 / Fixed
+
+- **合成失败聊天刷屏**：工具检查（`BaseAccessTracker.toolCheckTick`）排出的存取还在跑时，
+  `toolChecked` 被反复置回 false → 存取一结束就又排一次，合成失败讯息每秒 1 条连发（牧场剪刀 + 铁锭被禁时 17 条）。
+  现在记住「这次检查自己排的存取还在跑」（`toolAttemptActive`），结束时由 `markFinished` 收尾；
+  同一轮工作只尝试 / 只报一次，跨存取（再按补给 / 新工作轮次）仍可再报；盾牌与铁桶同 tick 仍可各发一条。
+- **水桶动作实际拿桶**：落地水 / 灭火前先把水桶换到主手（原主手物品暂存到水桶原来的槽位），
+  倒水后 4 tick 收回水桶、原物品换回主手；倒水期间主手被别的动作换走时不再硬换回去。
+- **流浪居民死亡 1 秒后的黄色离开讯息**：新增 `ResidentLeaveNotice`，没有床的居民死亡时记下裸名（无名用
+  「居民」/「Resident」），1 秒后在聊天栏广播黄色 `{名字}离开了游戏。` / `{名字} left the game.`；
+  有床居民不发；换服 / 重开世界会清掉未发完的队列。
+
+### 英文摘要 (English summary)
+
+- Fixed repeated craft-failure chat spam: the tool check now remembers when its own base-access run is
+  pending/running and stops re-queuing access runs after every failure (one attempt/report per work round,
+  still repeatable across later accesses).
+- Water-bucket actions (fall protection / extinguishing) now actually put the water bucket in the main hand
+  for the pour and restore the previous main-hand item when the water is reclaimed.
+- Added a yellow "{name} left the game." chat notice one second after a homeless resident dies (bare custom name,
+  falling back to "居民"/"Resident"; residents with a bed are unaffected).
+
+## [0.3.4alpha13] — 2026-12-17
+
+### 修复 / Fixed
+
+- **ari 上二楼床卡一楼**：`directWalk`（「目标太近就交给原版寻路」）以前只看 3D 直线距离，床在二楼时
+  走到楼下（水平几格 / 垂直 4 格）就被判「够近」→ 路网中途收工 → 原版爬不上最后一段楼梯 → 永久卡住。
+  现在只有**同层（|dy| ≤ 1）且 12 格内**才直接走原版，跨楼层目标继续走路网（`PathRoute.directWalkAllowed`，带单测）。
+- **工业铁楼梯上抽搐旋转**：路网节点落在 `createdeco:industrial_iron_catwalk_stairs` 这类「非原版楼梯方块 /
+  节点在台阶方块里 / 偏离顶面」的点上时，寻路 / 直推 / 到点判定都用**实际能站的格子**（优先节点上方一格，
+  再不行找半径 1 内最近的能站格；新增 `ResidentEntity.isClearStand` 会同时检查实体碰撞箱，避开伸上来的栏杆）。
+  实心墙里的坏节点保持旧的「路过也算到」兜底，不往上挪（`PathNodeWalkTargets`，带单测）。
+
+### 英文摘要 (English summary)
+
+- Fixed residents getting stuck on the ground floor when their bed is upstairs (the "close enough, use vanilla pathing"
+  shortcut now requires the target to be on the same floor), and fixed spinning/stalling on path nodes placed inside
+  non-vanilla stair blocks such as Create Deco's industrial iron catwalk stairs by resolving each node to an actually
+  standable cell (entity-clearance checked) for walking, nudging, arrival and deadlock teleports.
+
+## [0.3.4alpha12] — 2026-12-16
+
+### 修复 / Fixed
+
+- **熟牛排不吃 / 低血不吃**：`ResidentHunger.tickEat` 的「逃跑续命」只在真的在战斗（`isInCombat` 且**有目标**）时成立；
+  只是受击后的 30 秒宽限期（没有目标、不会去跑 16 格）按普通补血进食走，不会再被 `reached()` 永久挡住。
+  判定拆成纯逻辑 `EatCombatRule`（含单测）。
+- **菜刀不当剑**：`#c:tools/knife` 只算工具（`ToolCategory.KNIFE`），菜刀判定优先于 `#c:tools/sword`；
+  近战武器选择 / 主手武器判定 / 横扫判定都排除菜刀；缺真正的剑（哪怕有斧头）仍会取用或合成剑。
+- **牧场剪刀只在「绵羊 + 勾选剪毛」时需要**（牛 / 猪 / 鸡不再为剪刀报缺铁锭）。
+- **存取期间不社交**：存取 goal 运行中或处于 `SUPPLY/STOCK/HANDLING_BAG/CRAFTING` 时，不被选为社交目标、
+  不挂「缺饭」需求；**非农田员工**不再保留锄头（按普通物品存回基地）。
+- **HUD「基地补给」按钮去掉 hover tooltip**（其他按钮不变）。
+- **基地存取直线视野 / 禁止传送**：开容器、炼药锅、工作台都要直线视野（站位也会挑有视线的一侧）；
+  存取期间（含进区通勤）路网借路不走 TELEPORT 节点、卡方块自救不再瞬移。
+- **挖掘 / 填充开始时机**：被绑定工程区不会立刻去工地；点「开始工程」才给在线员工发一次工具检查 →
+  缺工具先去最近基地存取 / 合成，再回工地；工具检查没排上时会稍后重试。
+- **填充工合成填充方块**：仓库没有现成方块时用仓库材料合成（干草块这类 3×3 需要工作台；没工作台走 C 池）。
+- **物品允许搜索**：结果浮层打开时不再绘制下面的名单区（物品图标不会盖住搜索结果）。
+- **合成失败聊天池**：去掉「每样物品每种原因只说一次」的永久去重与 1 秒排队；每次失败都会发，
+  盾牌与铁桶可在同一次存取里同时报，失败多次可重复报。
+- **装备升级**：仓库里有更好的盔甲 / 剑 / 同类型远程武器就拿来替换身上装备，旧装备直接放回刚开的容器；
+  `equipBestGear` 也会看主手里的盔甲；旧装备不再被 `keepCounts` 当作要留的东西。
+- **随身水桶**：居民自己着火时往脚下倒水灭火、几 tick 后收回（水桶回背包、地面不留水）；
+  即将受到坠落伤害（不含末影珍珠传送）时同样倒水规避并收回。
+
+### 英文摘要 (English summary)
+
+- Fixed residents starving next to cooked steak (combat-recovery gate now requires an actual combat target),
+  knives being treated as swords, ranch shear tool demand (only sheep with shearing enabled),
+  social/beg-for-food triggers during base access, hoes kept by non-farm workers, the HUD supply-button tooltip,
+  base access block interactions now require line of sight and never teleport, mine/fill projects only trigger tool
+  checks after "start project" and fill workers craft blocks from base materials, item-allowance search overlay
+  occlusion, repeated / simultaneous crafting-failure chat pools, gear upgrades from base storage with old gear
+  stored back, and emergency water-bucket use for self-ignition and fall damage (ender-pearl teleports excluded).
+
+## [0.3.4alpha11] — 2026-12-16
+
+### 新增 / Added
+
+- **成就系统**（6 个）：别忘了市长梦（首次获得居民手册）、一位新居民入住（首次用手册对床招募）、
+  生化安全（隐藏 + 史诗：首次把居民命名为「李三光」或「Resident Nice」）、一群猪仰慕你，希望加入你的城市
+  （首次创建牧场）、要致富，先撸树（首次创建树场）、鱼，好大的鱼（首次创建渔场）。中英文标题与描述齐备。
+  - 6 advancements: Don't Forget Your Dream of Becoming a Mayor!, A New Resident, Resident Nice (hidden challenge),
+    For Greater Ranch!, Log In, The Codfather.
+- **首次进入世界赠送居民手册**：`WPServerConfig.giftManualOnFirstJoin`（默认开；每个玩家每个世界一次）。
+- **互动 HUD「基地补给」按钮**：回家休息下方；强制居民去玩家已加载范围内最近的基地存取一次（无视日程 / 绑定 /
+  冷却；睡眠 / 战斗中不起效）；有基地 / 没有基地各有聊天池；前往基地时通勤状态显示基地名。
+- **工具检查链（阶段 4）**：起床 / 新绑工作时检查工作区需要的工具与材料，缺就去最近的基地存 / 取 / 合成；
+  合成等级降级 钻石 → 铁 → 圆石 → 木；工作工具新增菜刀（`#c:tools/knife`，只取不合成、保留至多一件）；
+  牧场 / 树场 / 渔场 / 挖掘 / 填充 / 农田需求表；挖掘工完工追加一次存取。
+- **合成失败聊天池**：禁用 / 允许但缺料 / 没有工作台三池（中英文；每样物品每种原因一次、排队 1 秒冷却）；
+  缺料只报仓库现有材料无法合成的直接材料。
+- **自由时间新日程**：游荡 30 秒 → 128 格内已加载可达的自订 / 娱乐 / 基地等权随机（排除当前区域、1×1 自订不选、
+  基地共用 30 秒冷却）→ 通勤（自由时间照常倒计时，显示「闲逛（目的地名）」）→ 抵达 +5% 心情（每次外出一次）→
+  自订 10 秒 / 娱乐配置时长 / 基地触发一次存取 → 回游荡；自由时间结束立刻取消并回床。
+- **工作速度倍率**新增作用于存取每次取放（8 tick）与合成每步（20 tick，含 `/worldplayers craft`），最低 1 tick。
+
+### 修复 / Fixed
+
+- 物品允许页：按钮中文只显示「物品允许」；食物黑白名单 hover 改为「禁止居民食用这些 / 只允许居民食用这些」；
+  搜索浮层盖住整块名单区并可滚动；拼音按完整度计分 + 同分按注册 id 排序（`zuanshi` 把「钻石」排最前）。
+- `/worldplayers diag` 增加进食现场字段（hunger / hp / eat / use / combat / sleep / hcd / foodSlot）。
+
+### 英文摘要 (English summary)
+
+- Added 6 advancements, first-join manual gift (`giftManualOnFirstJoin`, default on), interact HUD "Base Supply"
+  button (forced base access within the player's loaded range, supply chat pools, base name shown while commuting),
+  stage-4 tool/material check chain (diamond → iron → stone → wood crafting fallback, knife tool category),
+  crafting-failure chat pools (banned / missing / no workbench), and a reworked free-time schedule
+  (30s stroll → equal-weight random loaded reachable custom/entertainment/base target within 128 blocks →
+  commute with live free-time countdown → +5% mood once → 10s custom / configured entertainment / base access → back
+  to wandering; free time end cancels everything and sends the resident to bed).
+- Fixed the Item Allowance UI (labels, food hover, scrollable full-cover search results, pinyin ranking) and extended
+  `workSpeedMultiplier` to base-access hand ticks (8) and crafting steps (20, including `/worldplayers craft`).
+
+## [0.3.4alpha7] — 2026-12-15
+
+### 新增
+
+- **物品允许（Item Allowance）页面**（28 号单步骤 2）：手册「基地仓储 → 所有物品」下新增「物品允许」按钮；
+  物品 / 食物两类各自切换黑 / 白名单（黑 / 白正方形图标 + hover 说明）；支持全部物品 / 仅含饱食度食物的搜索
+  （中文 / 英文 / ID / 拼音，匹配度 + tag 排序）、勾选加入、X 删除；全局一份、所有玩家共通。
+- 白名单为空时退出页面弹确认框：「是」保存并回到「所有物品」，「否」留在页面继续改。
+- 默认物品黑名单：皮革、下界合金锭、铜锭、铁锭、钻石；
+  默认食物黑名单：金苹果、附魔金苹果、腐肉、毒马铃薯、河豚、蜘蛛眼 + 所有原版生鱼 / 生肉。
+
+### Changed
+
+- **物品名单语义**：黑名单 = 居民不能从基地容器拿走名单内物品；白名单 = 只能拿走名单内物品；
+  空白名单 = 全部禁止。只限制「从仓库拿走」，背包里已有的东西不受限；只禁物品本身，派生品可用。
+- **食物名单语义**：黑名单食物不算食物（不食用、不社交分享、存取时不当作食物取出，存取时当普通物品存入）；
+  白名单只有名单内食物算食物；空白名单 = 全部禁止。
+- 移除旧 `baseDisabledItems` 配置和硬编码的「下界合金装备全禁」，统一由新名单接管。
+- 基地存取 / 合成计划、饥饿进食、社交分享、右键喂食都走新策略。
+- 新增 `ItemAllowanceDataTest`（默认名单 / 空白名单全禁 / 白名单只允许名单内 / ID 规范化）。
+
+### Added (English)
+
+- **Item Allowance page**: a new "Item Allowance" button under Storage → All Items. Two categories (Items / Food), each with a
+  black / white list toggle (black / white square icon + hover text). Search covers all items (food tab: only items with hunger
+  points) with Chinese / English / ID / pinyin matching, percent + tag ordering, an add button and X delete. Global, shared by
+  all players. Leaving with an empty whitelist asks for confirmation (Yes = save & return to All Items, No = stay).
+- Default item blacklist: leather, netherite ingot, copper ingot, iron ingot, diamond.
+  Default food blacklist: golden apple, enchanted golden apple, rotten flesh, poisonous potato, pufferfish, spider eye,
+  all vanilla raw fish and raw meat.
+
+### Changed (English)
+
+- **Item list semantics**: blacklist = residents cannot take these items out of base storage; whitelist = they may only take
+  listed items; an empty whitelist forbids everything. Only taking from storage is restricted; items already in a resident's
+  inventory are unrestricted. Only the listed item itself is restricted; derived items are allowed.
+- **Food list semantics**: foods in the blacklist are not treated as food (not eaten, not shared, not taken as food during
+  access; stored as ordinary items). A whitelist only treats listed foods as food. An empty whitelist forbids all food.
+- Removed the old `baseDisabledItems` config and the hard-coded "all netherite gear forbidden" check.
+- Base access / crafting plans, hunger, social food sharing and right-click feeding all use the new policy.
+- Added `ItemAllowanceDataTest`.
+
+## [0.3.4alpha6] — 2026-12-15
+
+### 修复（基地阶段 3 实测反馈，28 号任务单步骤 1）
+
+- **开箱动画 / 音效**：同一个容器连续取放时保持开盖，不再每放一组就关箱重开；只在换容器、
+  这一轮存取结束、或被战斗 / 跟随 / 站立 / 玩家打开界面打断时才播放关箱音效 + 收盖动画。
+  取放节奏保持原样（每次操作后仍歇 8 tick）。
+- **存物品优先挑内容非空的容器**：先挑能放下且已有物品的箱子，满了才换下一个非空容器，
+  都没有非空容器时才用空箱子；同一优先级内再比距离。
+- **存取期间不被 PathRescue 传送**：`SUPPLY` / `STOCK` / `HANDLING_BAG` / `CRAFTING`
+  以及基地存取 goal 运行中一律不救援。
+- **`/worldplayers base access` 与存取前往基地不再传送**：走路网 / 通勤寻路进区，
+  超时 / 走不到时居民聊天提示，不再偷偷传送；进区通勤也走心情 / 体力移速档。
+- **缺材料 / 缺工作台聊天带基地名**：「基地「X」里没有工作台…」「基地「X」：我想做盾牌…」。
+- 补单测：开盖保持、容器偏好、操作间隔节奏。
+
+### Fixed (English)
+
+- Base access chest animation / sound: the same container stays open across consecutive transfers;
+  the close sound + lid animation only play when switching containers, ending the access run, or being
+  interrupted by combat / follow / stand / player UI. The original 8-tick transfer rhythm is kept.
+- Storing items prefers non-empty containers; empty containers are a fallback; distance breaks ties.
+- PathRescue no longer teleports residents during base access (`SUPPLY` / `STOCK` / `HANDLING_BAG` /
+  `CRAFTING` or while the base access goal is running).
+- `/worldplayers base access` and travel to a base no longer teleport: they walk via path network /
+  commute pathing with a clear chat notice on timeout.
+- Missing-material / missing-workbench chat now includes the base name.
+- Added unit tests for the open-lid state, container preference and transfer rhythm.
+
+## [0.3.4alpha5] — 2026-12-15
+
+### 新增
+
+- **基地存取行为（基地阶段 3）**：绑定基地的居民**真正进入基地**（离开再进）时触发一次存取，
+  30 秒冷却；跟随 / 站立 / 路过 / 复活不触发。先存再取：存下多余物品，再按
+  盾牌 → 盔甲 → 弓弩 → 箭 → 食物 → 剑 → 水桶 的顺序补齐；走到容器 4.5 格内才动手（挥手 +
+  开箱动画 + 音效）。合成时会把基地容器里的材料一起算进来。
+- 调试命令 `/worldplayers base access`：把离玩家最近的居民强行送入一次存取日程。
+- 基地存取禁用物品列表（`config/worldplayers-server.toml` 的 `baseDisabledItems`）：
+  默认禁用钻石、铁锭、皮革、金锭、金苹果、附魔金苹果、铜锭（只禁该物品本身）。
+
+### Changed
+
+- 保存区域类型界面：基地排到最顶；基地 / 自订区域的悬停说明精简（自订区域改为「居民会在里面假装工作」）。
+- 工作区域详情页滚动条可用鼠标拖拽；「基地详情」与「基地内容」换位，基地详情中的容器和工作方块显示图标。
+- 基地仓储：按钮「基地」→「基地 >」，点击进入区域选择的基地子类列表；
+  从基地仓储进去的返回回基地仓储，从区域选择进去的返回回区域选择。
+- 文案：英文 `Colony Items` → `All Items`、侧边栏 `Base Storage` → `Storage`；中文「殖民地物品」→「所有物品」。
+- 传送兜底不再限制「每趟最多 2 次」，保留 10 秒冷却。
+
+### Added (English)
+
+- **Base access (stage 3)**: residents assigned to a base trigger one access run on truly entering it
+  (leave and re-enter), with a 30 s cooldown; follow / stand / passing through / respawn do not trigger.
+  Stock first, then take in order: shield → armor → bow/crossbow → arrows → food → sword → bucket.
+  Container interactions require being within 4.5 blocks (hand swing, lid animation, sound).
+  Crafting can use materials from base containers.
+- `/worldplayers base access`: forces the nearest resident into one access run.
+- Configurable disabled items for base access (`baseDisabledItems`).
+
+### Changed (English)
+
+- Zone type screen: Base moved to the top; Base / Custom hover text shortened
+  (Custom: "Residents will roleplay as working in here.").
+- Area detail scrollbar is draggable; Base details / Base contents swapped and block lines now show icons.
+- Base storage: "Bases" button → "Bases >" jumps to the Base subtype list; Back returns to Storage when
+  opened from Storage, otherwise to Region Select.
+- Renamed `Colony Items` → `All Items` and sidebar `Base Storage` → `Storage`; Chinese 殖民地物品 → 所有物品.
+- Removed the 2-teleports-per-trip cap in PathRescue while keeping the 10 s cooldown.
+
+## [0.3.4alpha4] — 2026-12-14
+
+### 新增
+
+- **基地（基地阶段 1 / 2）**：区域规划里新增「基地」类型（箱子图标）——框选保存后就是一块基地；
+  里面的**容器（箱子 / 陷阱箱 / 木桶 / 模组容器，末影箱不算）和工作方块（合成台、熔炉、高炉、
+  烟熏炉、切石机、堆肥桶、点燃的营火）自动登记**，大箱子按实际方块数计。
+- **手册「基地仓储」栏**：侧边栏新加一栏（箱子图标，默认排第二，旧配置自动插位）。
+  页面顶端三块大按钮切换：**殖民地物品**（所有基地容器物品合计，工作方块内容物不记）/
+  **基地**（基地列表，点进去看区域详情）/ **独立工作方块**（登记按钮 + 列表，点击坐标白色高亮 20 秒）。
+- 基地详情页新增「**基地内容**」（容器里的物品）与「**基地详情**」（容器 / 工作方块 × 数量）；
+  未加载的区块会跳过并标「不完整」。
+- **独立工作方块**：手册里点「登记工作方块」→ 右键准心指着的方块即登记；被破坏时**全服提示**
+  「位于（坐标）的{方块名}被破坏了！」。独立方块永不画普通区域边框。
+- 合成支持**多批量**：同一配方不够数量会连做多批（例如 12 个丛林告示牌 = 4 批），
+  之前只做 1 批，会误报「缺木板 / 木棍」。
+
+### Added
+
+- **Bases (stage 1 / 2)**: a new "Base" zone type (chest icon) in region planning. Containers
+  (chest / trapped chest / barrel / modded containers; ender chests excluded) and work blocks
+  (crafting table, furnace, blast furnace, smoker, stonecutter, composter, lit campfire) inside are
+  registered automatically; double chests count as two blocks.
+- **Manual "Base Storage" tab**: new sidebar tab (chest icon, defaults to second; older configs get it
+  inserted). Three full-width buttons switch between **Colony Items** (sum of all base containers,
+  work-block contents excluded) / **Bases** (list → area detail) / **Standalone Work Blocks**
+  (register button + list; click a row to highlight the block for 20s).
+- Base detail page shows **Base contents** (items in containers) and **Base details**
+  (containers / work blocks × count); unloaded chunks are skipped and marked incomplete.
+- **Standalone work blocks**: register by right-clicking the block you aim at; destroying one announces
+  "(x, y, z) 的{block}被破坏了！" to everyone. Standalone blocks never draw a normal zone outline.
+- Crafting now supports **multiple batches** of the same recipe (e.g. 12 jungle signs = 4 batches);
+  previously only one batch was planned, which produced a misleading "missing planks / sticks" message.
+
+## [0.3.4alpha3] — 2026-12-14
+
+### 修复
+
+- **合成命令在跟随 / 站立模式下毫无反应**：指派合成的 AI 目标优先级太低，被跟随 / 站岗永久压住；
+  现在把它提到「通勤 / 路网」之上（战斗仍可打断），任何模式下命令都能执行。
+- **走到工作台就卡住**：以前把「走到台子方块中心」当目标，而台子是实心方块、寻路走不进去；
+  现在走到台子旁边能站的格子，站定 3 格内才动手；走不到 / 被挡住时系统提示会写明距离与视线情况。
+- **缺料提示看不懂**：「缺铁锭 ×9」其实是把「铁块 → 9 铁锭」这类配方展开算歪了；
+  现在只报**目标配方缺的那一样材料**（缺 1 个铁锭就写「缺铁锭 ×1」）。
+- **命令格式**：改成 `/worldplayers craft <物品id> [数量]`（自动找离玩家最近的居民），
+  `/worldplayers craft plan <物品id>` 只推演；物品参数支持 **tab 补全**（原版 + 模组的物品 / 方块）。
+- **居民在房间与走廊锚点之间来回走**：回床目标只有几格时不再绕路网（以前床离她 4 格，路网非要她先回到入口点）；
+  路网走完最后几格时也不再「刚下指令就当成走完了」，避免每一 tick 重新规划同一趟。
+- **睡着的居民不再进食、不再产生社交需求**。
+
+### Fixed
+
+- **Craft command did nothing in follow / stand mode**: the task goal priority was too low and was permanently
+  blocked by follow / stand goals; it now sits above commute / path-network (combat can still interrupt).
+- **Stuck walking to the crafting table**: it used to target the table's own block centre (a solid block no path
+  can enter); it now walks to a standable neighbouring block, and failure messages state the distance / line of sight.
+- **Confusing shortage report**: "missing 9 iron ingots" came from expanding recipes like "iron block → 9 ingots";
+  it now only reports the material the target recipe actually lacks.
+- **Command format**: `/worldplayers craft <item> [count]` (nearest resident), `/worldplayers craft plan <item>`,
+  with tab completion for vanilla + modded items / blocks.
+- **Resident pacing between her room and the corridor anchor**: a bed only a few blocks away no longer detours
+  through the path network, and the last-few-blocks handoff no longer treats "just issued" as "already arrived".
+- **Sleeping residents no longer eat or raise social needs.**
+
+## [0.3.4alpha2] — 2026-12-14
+
+### 新增
+
+- **3×3 合成能力**（基地阶段 0）：居民现在能做需要工作台的配方（剑 / 镐 / 斧 / 盾 / 盔甲 / 弓 / 弩 这类 3×3），
+  合成台不限制同时使用人数；必须站在**工作台 3 格内 + 直线视野**才能动手，找不到台子就跳过这次合成。
+- **合成是原子的一步一秒**：每一步都「先扣材料、再出成品」，中间不会被战斗等打断；每步 1 秒 + 挥臂动作。
+  合成本身不耗体力、不加心情。
+- **调试命令**：`/worldplayers craft <居民> <物品id> [数量]` 让居民做一次合成，
+  材料够 → 成品进背包并用系统提示报成功；不够 → 系统提示**具体缺哪种材料、缺几个**。
+  `/worldplayers craft <居民> plan <物品id>` 只打印步骤表与材料缺口，不动背包。
+  原来的 `/worldplayers craft`（手工/插火把诊断）保持不变。
+- 配方链式回溯深度从 4 层加到 6 层（铁锭 ↔ 铁粒、原木 → 木板 → 木棍 → 工具这类多级链才走得通）。
+
+### Added
+
+- **3×3 crafting**: residents can now craft recipes that need a crafting table (swords / picks / axes / shields /
+  armor / bows / crossbows); tables are not exclusive, but the resident must stand within 3 blocks with line of sight.
+- **Atomic 1-second steps**: each step consumes ingredients and produces the result in the same tick (cannot be
+  interrupted mid-step), with a 1s pause and a hand swing per step; crafting costs no stamina or mood.
+- **Debug command**: `/worldplayers craft <resident> <item> [count]` runs one crafting task (result goes into the
+  resident's inventory, system message on success; on failure it lists exactly which materials are missing and how
+  many). `/worldplayers craft <resident> plan <item>` prints the plan and the shortage only. The old
+  `/worldplayers craft` (hand-crafting diagnostics) is unchanged.
+- Recipe backtracking depth raised from 4 to 6 levels.
+
 ## [0.3.3] — 2026-12-14
 
 ### 修复

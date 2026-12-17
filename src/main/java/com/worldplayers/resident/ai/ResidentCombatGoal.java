@@ -708,18 +708,16 @@ public class ResidentCombatGoal extends Goal {
             arrowItem.createArrow(level, ammo, this.resident, weapon);
         arrow.setOwner(this.resident);
         arrow.setPos(this.resident.getX(), this.resident.getEyeY() - 0.1D, this.resident.getZ());
-        // 0.3.3alpha4（主人要求：照骷髅 / 掠夺者）：瞄点 = 身体 1/3 高，
-        // 提前量 = 水平距离 × 0.2 —— 这是骷髅的原始口径，**必须配 1.6F 的速度**；
-        // 之前用 3.0F（玩家满弓）配 0.2，补偿是真实下坠的好几倍，所以箭都从头顶飞过去。
+        // 0.3.4alpha18：瞄点 = 身体 1/3 高；用真弹道解（而不是固定的「水平 × 0.2」提前量）。
+        // 旧版 0.2 提前量是给 1.6 速度配的骷髅口径，但 1.6 的箭飞 10 格只掉 ~0.6 格，多抬的 1 格多
+        // 会让箭从目标头顶上方掠过（平地大目标靠中头部、目标矮一点 / 低一点就全飞过头）。
         net.minecraft.world.phys.Vec3 aim = ResidentCombat.aimPoint(this.target);
-        double dx = aim.x - this.resident.getX();
-        double dz = aim.z - this.resident.getZ();
-        double horizontal = Math.sqrt(dx * dx + dz * dz);
         float velocity = 1.6F * power;
-        double dy = aim.y - arrow.getY() + horizontal * 0.2D;
+        net.minecraft.world.phys.Vec3 direction =
+            ResidentCombat.ballisticDirection(arrow.position(), aim, velocity);
         // 散布保持很小（0.1~0.12）：骷髅的 6~14 度会经常打不中，主人要的是命中
         float inaccuracy = 0.1F + this.resident.getRandom().nextFloat() * 0.02F;
-        arrow.shoot(dx, dy, dz, velocity, inaccuracy);
+        arrow.shoot(direction.x, direction.y, direction.z, velocity, inaccuracy);
         if (power >= 1.0F) {
             arrow.setCritArrow(true);
         }

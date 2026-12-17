@@ -35,7 +35,9 @@ public record ResidentInteractActionPayload(UUID resident, int action) implement
         /** 分配床铺（沿用现有的绑定模式）。 */
         BIND_BED,
         /** 聊天（R5 接）。 */
-        CHAT;
+        CHAT,
+        /** 基地补给（0.3.4alpha11）：强制居民去最近的已加载基地存取一次。 */
+        SUPPLY;
 
         public static Action byIndex(int index) {
             Action[] values = values();

@@ -73,6 +73,8 @@ public final class RegionPlanner {
     private static int clientTicks;
     /** 被点击坐标的工作区高亮：名称 → 到期 tick（主人 2026-11-20 要求 20 秒、可叠加）。 */
     private static final Map<String, Integer> HIGHLIGHTS = new HashMap<>();
+    /** 独立工作方块的高亮：坐标（asLong）→ 到期 tick（基地阶段 1，0.3.4alpha4）。 */
+    private static final Map<Long, Integer> BLOCK_HIGHLIGHTS = new HashMap<>();
     /** 高亮时长：20 秒。 */
     private static final int HIGHLIGHT_TICKS = 20 * 20;
     /** 屏幕坐标里的区域浮窗（世界投影结果，每帧重算）。 */
@@ -147,12 +149,16 @@ public final class RegionPlanner {
         exitMessageTicks = 0;
         lastSelectedSlot = -1;
         HIGHLIGHTS.clear();
+        BLOCK_HIGHLIGHTS.clear();
     }
 
     @SubscribeEvent
     public static void onLoggingOut(net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
         clear();
         ZoneStore.set(List.of());
+        com.worldplayers.client.BaseStore.clear();
+        com.worldplayers.client.ItemAllowanceStore.clear();
+        com.worldplayers.client.BaseBlockPickMode.reset();
     }
 
     // ------------------------------------------------------------------
@@ -302,6 +308,9 @@ public final class RegionPlanner {
         if (!HIGHLIGHTS.isEmpty()) {
             HIGHLIGHTS.entrySet().removeIf(entry -> entry.getValue() <= clientTicks);
         }
+        if (!BLOCK_HIGHLIGHTS.isEmpty()) {
+            BLOCK_HIGHLIGHTS.entrySet().removeIf(entry -> entry.getValue() <= clientTicks);
+        }
         if (exitMessageTicks > 0) {
             exitMessageTicks--;
         }
@@ -433,7 +442,7 @@ public final class RegionPlanner {
         boolean showOrigin = planning && origin != null;
         TAGS.clear();
         // 点过坐标的高亮框即使收起手册也要留着（持续 20 秒）
-        if (!planning && !manual && HIGHLIGHTS.isEmpty()) {
+        if (!planning && !manual && HIGHLIGHTS.isEmpty() && BLOCK_HIGHLIGHTS.isEmpty()) {
             return;
         }
         PoseStack pose = event.getPoseStack();
@@ -466,6 +475,15 @@ public final class RegionPlanner {
         if (showDraft) {
             net.minecraft.client.renderer.LevelRenderer.renderLineBox(pose, lines, box(),
                 0.25F, 1.0F, 0.35F, 1.0F);
+        }
+        // 独立工作方块高亮：单个方块的白色穿透框（基地阶段 1，永不渲染普通区域边框）
+        for (Long key : BLOCK_HIGHLIGHTS.keySet()) {
+            BlockPos pos = BlockPos.of(key);
+            AABB box = new AABB(pos);
+            net.minecraft.client.renderer.LevelRenderer.renderLineBox(pose, highlight, box,
+                1.0F, 1.0F, 1.0F, 1.0F);
+            net.minecraft.client.renderer.LevelRenderer.renderLineBox(pose, highlight,
+                box.inflate(0.02D), 1.0F, 1.0F, 1.0F, 0.55F);
         }
         if (showOrigin) {
             AABB point = new AABB(origin.getX(), origin.getY(), origin.getZ(),
@@ -545,6 +563,14 @@ public final class RegionPlanner {
      */
     public static void highlight(WorkZone zone) {
         HIGHLIGHTS.put(zone.key(), clientTicks + HIGHLIGHT_TICKS);
+    }
+
+    /** 独立工作方块：单个方块白色穿透框高亮 20 秒（基地阶段 1，2026-12-14）。 */
+    public static void highlightBlock(BlockPos pos) {
+        if (pos == null) {
+            return;
+        }
+        BLOCK_HIGHLIGHTS.put(pos.asLong(), clientTicks + HIGHLIGHT_TICKS);
     }
 
     private static boolean isHighlighted(WorkZone zone) {

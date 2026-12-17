@@ -1,0 +1,32 @@
+{
+  "criteria": {
+    "obtained_manual": {
+      "conditions": {
+        "items": [
+          {
+            "items": "worldplayers:resident_manual"
+          }
+        ]
+      },
+      "trigger": "minecraft:inventory_changed"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.worldplayers.mayor_dream.description"
+    },
+    "icon": {
+      "count": 1,
+      "id": "worldplayers:resident_manual"
+    },
+    "title": {
+      "translate": "advancements.worldplayers.mayor_dream.title"
+    }
+  },
+  "requirements": [
+    [
+      "obtained_manual"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

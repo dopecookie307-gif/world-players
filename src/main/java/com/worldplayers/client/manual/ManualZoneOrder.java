@@ -159,6 +159,8 @@ final class ManualZoneOrder {
         }
         List<String> canonical = WorkZone.types();
         List<String> all = new ArrayList<>(canonical);
+        // 蓝图（2026-12-14）：不是工作区域，手册的类型清单里不出现（27 号文档 §2.5）
+        all.remove(WorkZone.TYPE_BLUEPRINT);
         List<String> order = WPClientConfig.zoneTypeOrderList();
         // 配置里没列到的新类型（挖掘 / 填充等）用默认顺序的位次，而不是一律排到最后
         Map<String, Integer> rank = new HashMap<>();
@@ -169,6 +171,11 @@ final class ManualZoneOrder {
             int index = order.indexOf(type);
             return index >= 0 ? index : rank.getOrDefault(type, Integer.MAX_VALUE);
         }));
+        // 2026-12-15 主人定：基地排在最顶端。旧配置里还没列到基地时，直接插到最前面。
+        if (!order.contains(WorkZone.TYPE_BASE)) {
+            all.remove(WorkZone.TYPE_BASE);
+            all.add(0, WorkZone.TYPE_BASE);
+        }
         return all;
     }
 

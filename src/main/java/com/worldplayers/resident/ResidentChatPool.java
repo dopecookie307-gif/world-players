@@ -36,7 +36,11 @@ public final class ResidentChatPool {
         /** 渔场：背包（含副手）里没有钓鱼竿（v0.3.0，15 号规则 3.1）。 */
         TOOL_ROD,
         /** 渔场：区域附近找不到能钓鱼的水（干涸，v0.3.0，15 号规则 2.3）。 */
-        TOOL_ROD_DRY
+        TOOL_ROD_DRY,
+        /** 基地补给（0.3.4alpha11）：有基地，带基地名参数（29 号单 D 池 11 条）。 */
+        SUPPLY_OK,
+        /** 基地补给（0.3.4alpha11）：没有基地 / 找不到基地（29 号单 E 池 5 条）。 */
+        SUPPLY_NONE
     }
 
     private static final String[] REVIVE_KEYS = {
@@ -121,6 +125,30 @@ public final class ResidentChatPool {
         "chat.worldplayers.tool.rod.dry.2"
     };
 
+    /** 基地补给：有基地（29 号单 D 池，11 条）。 */
+    private static final String[] SUPPLY_OK_KEYS = {
+        "chat.worldplayers.supply.ok.1",
+        "chat.worldplayers.supply.ok.2",
+        "chat.worldplayers.supply.ok.3",
+        "chat.worldplayers.supply.ok.4",
+        "chat.worldplayers.supply.ok.5",
+        "chat.worldplayers.supply.ok.6",
+        "chat.worldplayers.supply.ok.7",
+        "chat.worldplayers.supply.ok.8",
+        "chat.worldplayers.supply.ok.9",
+        "chat.worldplayers.supply.ok.10",
+        "chat.worldplayers.supply.ok.11"
+    };
+
+    /** 基地补给：没有基地 / 范围内没有基地（29 号单 E 池，5 条）。 */
+    private static final String[] SUPPLY_NONE_KEYS = {
+        "chat.worldplayers.supply.none.1",
+        "chat.worldplayers.supply.none.2",
+        "chat.worldplayers.supply.none.3",
+        "chat.worldplayers.supply.none.4",
+        "chat.worldplayers.supply.none.5"
+    };
+
     /** 从对应类别的列表里随机挑一条。 */
     public static Component pick(Kind kind, RandomSource random) {
         return pick(kind, random, new Object[0]);
@@ -142,6 +170,8 @@ public final class ResidentChatPool {
             case NO_FEED -> NO_FEED_KEYS;
             case TOOL_ROD -> TOOL_ROD_KEYS;
             case TOOL_ROD_DRY -> TOOL_ROD_DRY_KEYS;
+            case SUPPLY_OK -> SUPPLY_OK_KEYS;
+            case SUPPLY_NONE -> SUPPLY_NONE_KEYS;
         };
         return Component.translatable(keys[random.nextInt(keys.length)], args);
     }

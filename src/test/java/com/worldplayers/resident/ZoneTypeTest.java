@@ -16,18 +16,19 @@ import org.junit.jupiter.api.Test;
  * 以后谁加类型忘了填字段、或把渔场槽位 / 树场外扩改错，这条会先红。</p>
  */
 class ZoneTypeTest {
-    /** 类型顺序 = WorkZone.types()（道路第一、禁行最后）。 */
+    /** 类型顺序 = WorkZone.types()（基地第一、禁行最后；蓝图在自订区域之后、禁行之前）。 */
     @Test
-    void allTenTypesRegisteredInListOrder() {
-        assertEquals(List.of("road", "mine", "fill", "farm", "tree_farm", "ranch", "fishery",
-            "entertainment", "custom", "forbidden"), ZoneType.ids());
+    void allTypesRegisteredInListOrder() {
+        assertEquals(List.of("base", "road", "mine", "fill", "farm", "tree_farm", "ranch", "fishery",
+            "entertainment", "custom", "blueprint", "forbidden"), ZoneType.ids());
     }
 
     @Test
-    void fisheryHasSingleSlotOthersFive() {
+    void fisheryHasSingleSlotBlueprintNoneOthersFive() {
         assertEquals(1, ZoneType.of("fishery").employeeSlots());
+        assertEquals(0, ZoneType.of("blueprint").employeeSlots());
         for (String id : ZoneType.ids()) {
-            if (!id.equals("fishery")) {
+            if (!id.equals("fishery") && !id.equals("blueprint")) {
                 assertEquals(5, ZoneType.of(id).employeeSlots(), id);
             }
         }
@@ -55,15 +56,17 @@ class ZoneTypeTest {
         assertEquals(0xFF4444, ZoneType.of("forbidden").color());
         assertEquals(0xAA00AA, ZoneType.of("entertainment").color());
         assertEquals(0xFFF6E0, ZoneType.of("custom").color());
+        assertEquals(0x66CCFF, ZoneType.of("blueprint").color());
+        assertEquals(0xD9A441, ZoneType.of("base").color());
     }
 
     @Test
     void workplaceAndDeployableFlags() {
-        for (String id : List.of("road", "forbidden", "entertainment")) {
+        for (String id : List.of("road", "forbidden", "entertainment", "blueprint")) {
             assertFalse(ZoneType.of(id).workplace(), id);
             assertFalse(ZoneType.of(id).deployable(), id);
         }
-        for (String id : List.of("farm", "mine", "fill", "tree_farm", "ranch", "fishery", "custom")) {
+        for (String id : List.of("farm", "mine", "fill", "tree_farm", "ranch", "fishery", "custom", "base")) {
             assertTrue(ZoneType.of(id).workplace(), id);
             assertTrue(ZoneType.of(id).deployable(), id);
         }

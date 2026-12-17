@@ -7,7 +7,7 @@ inventory, gear, experience repair, navigation and a full combat system. Since 0
 mark out work areas, keep a daily schedule, and have mood, stamina and hunger; since 0.3.1 they walk a
 **path network** you draw by hand, so they find their way between floors without a player escort.
 
-> **Status: v0.3.2** (2026-12-13). Playable, still evolving.
+> **Status: v0.4.0** (2026-12-17). Playable, still evolving.
 > Exact numbers live in [docs/MECHANICS.md](docs/MECHANICS.md); version history in [CHANGELOG.md](CHANGELOG.md).
 > 中文说明见 [README.zh-CN.md](README.zh-CN.md)。
 

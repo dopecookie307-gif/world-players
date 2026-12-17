@@ -86,6 +86,19 @@ public record ZoneProjectPayload(String zoneKey, String blockId, boolean running
             // 开工 / 改方块：队列缓存作废，重扫进度（规格 5.3、2.4）
             ProjectQueue.invalidate(updated.key());
             if (running) {
+                // 0.3.4alpha12：点「开始工程」才让在线员工做一次工具检查（缺工具 → 先去最近基地存取 / 合成）
+                for (String id : updated.employees()) {
+                    if (id == null || id.isEmpty()) {
+                        continue;
+                    }
+                    try {
+                        if (level.getEntity(UUID.fromString(id)) instanceof ResidentEntity resident) {
+                            resident.requestToolCheck();
+                        }
+                    } catch (IllegalArgumentException ignored) {
+                        // 坏的 UUID 直接跳过
+                    }
+                }
                 ProjectQueue queue = ProjectQueue.get(updated);
                 queue.rebuild(level, updated);
                 updated = updated.withProjectDone((int) Math.min(Integer.MAX_VALUE, queue.done()));

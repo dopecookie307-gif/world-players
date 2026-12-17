@@ -44,6 +44,8 @@ final class PathShortcut {
     private static final double NODE_ARRIVE_VERTICAL = 1.5D;
 
     private final ResidentEntity resident;
+    /** 允不允许在路网的 TELEPORT 节点做传送（基地存取期间为 false，0.3.4alpha12）。 */
+    private final boolean allowTeleport;
     private List<PathNode> route = List.of();
     private int index;
     private int planCd;
@@ -61,7 +63,12 @@ final class PathShortcut {
     private int tripsResetAt;
 
     PathShortcut(ResidentEntity resident) {
+        this(resident, true);
+    }
+
+    PathShortcut(ResidentEntity resident, boolean allowTeleport) {
         this.resident = resident;
+        this.allowTeleport = allowTeleport;
     }
 
     /** 丢掉当前路线（目标换了 / 社交结束 / 战斗结束）。 */
@@ -251,7 +258,7 @@ final class PathShortcut {
         }
         if (node.action() == PathAction.JUMP) {
             this.resident.getJumpControl().jump();
-        } else if (node.action() == PathAction.TELEPORT
+        } else if (node.action() == PathAction.TELEPORT && this.allowTeleport
                 && ResidentEntity.isSafeStand(level, node.pos())) {
             this.resident.teleportTo(node.pos().getX() + 0.5D, node.pos().getY(),
                 node.pos().getZ() + 0.5D);

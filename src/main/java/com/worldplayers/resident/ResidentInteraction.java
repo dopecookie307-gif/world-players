@@ -23,7 +23,9 @@ final class ResidentInteraction {
     InteractionResult mobInteract(Player player, InteractionHand hand) {
         // 手持「可喂食」物品（金苹果一类，tag 可扩展）→ 右键喂食，不打开背包
         ItemStack held = player.getItemInHand(hand);
-        if (held.is(com.worldplayers.registry.WPItems.FEEDABLE_RESIDENT)) {
+        if (held.is(com.worldplayers.registry.WPItems.FEEDABLE_RESIDENT)
+                && com.worldplayers.domain.service.ItemAllowanceService.isFoodAllowed(
+                    this.entity.level(), held)) {
             return this.feedResident(player, held);
         }
         if (this.entity.level().isClientSide()) {

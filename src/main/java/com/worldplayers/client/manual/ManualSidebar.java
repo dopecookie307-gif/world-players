@@ -54,16 +54,31 @@ final class ManualSidebar {
         String raw = WPClientConfig.sidebarOrder();
         for (String part : raw.split(",")) {
             int tab = tabFromId(part.trim());
-            if (tab >= 0 && !used[tab]) {
+            if (tab >= 0 && !used[tab] && n < TAB_COUNT) {
                 host.order[n++] = tab;
                 used[tab] = true;
             }
         }
-        for (int tab = 0; tab < TAB_COUNT && n < TAB_COUNT; tab++) {
-            if (!used[tab]) {
-                host.order[n++] = tab;
-                used[tab] = true;
+        // 2026-12-14（基地阶段 1）：配置里没有的新栏位按默认顺序插位 —— 基地仓储默认第二。
+        // 旧配置里只有 region,render,members 时 → 插在 region 之后，原来的顺序不乱。
+        for (int tab : TAB_DEFAULT_ORDER) {
+            if (used[tab]) {
+                continue;
             }
+            int defaultIndex = 0;
+            for (int i = 0; i < TAB_DEFAULT_ORDER.length; i++) {
+                if (TAB_DEFAULT_ORDER[i] == tab) {
+                    defaultIndex = i;
+                    break;
+                }
+            }
+            int insert = Math.min(defaultIndex, n);
+            for (int i = n; i > insert; i--) {
+                host.order[i] = host.order[i - 1];
+            }
+            host.order[insert] = tab;
+            used[tab] = true;
+            n++;
         }
     }
 
@@ -159,6 +174,10 @@ final class ManualSidebar {
             // 玩家头颅走物品模型渲染 → 自动适配材质包
             guiGraphics.renderItem(new net.minecraft.world.item.ItemStack(
                 net.minecraft.world.item.Items.PLAYER_HEAD), x + 4, y + 3);
+        } else if (tab == TAB_STORAGE) {
+            // 基地仓储：箱子物品（主人 2026-12-13 定，图标 = 箱子）
+            guiGraphics.renderItem(new net.minecraft.world.item.ItemStack(
+                net.minecraft.world.item.Items.CHEST), x + 4, y + 3);
         } else {
             guiGraphics.blit(TAB_ICONS[tab], x + 5, y + 4, 0, 0, 16, 16, 16, 16);
         }

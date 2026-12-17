@@ -293,7 +293,8 @@ public class ResidentInventory implements Container {
             double bestScore = current.isEmpty() ? 0.0D : gearScore(current);
             int bestSlot = -1;
             for (int candidate = 0; candidate < SIZE; candidate++) {
-                if (candidate == MAIN_HAND || candidate == slot || !isStorageSlot(candidate)) {
+                // 主手也算候选：存取 / 拾取时盔甲可能先落在主手（0 号槽），不能因此永远穿不上
+                if (candidate == slot || !isStorageSlot(candidate)) {
                     continue;
                 }
                 ItemStack stack = this.getItem(candidate);
@@ -317,7 +318,7 @@ public class ResidentInventory implements Container {
     }
 
     /** 装备分数：护甲值 + 韧性的一半（够区分铁/钻石/下界合金，也认得模组属性）。 */
-    private static double gearScore(ItemStack stack) {
+    public static double gearScore(ItemStack stack) {
         double armor = 0.0D;
         double toughness = 0.0D;
         for (var entry : stack.getAttributeModifiers().modifiers()) {
@@ -332,7 +333,7 @@ public class ResidentInventory implements Container {
     }
 
     @Nullable
-    private static EquipmentSlot equipmentSlotFor(ItemStack stack) {
+    public static EquipmentSlot equipmentSlotFor(ItemStack stack) {
         net.minecraft.world.item.Equipable equipable = net.minecraft.world.item.Equipable.get(stack);
         return equipable == null ? null : equipable.getEquipmentSlot();
     }

@@ -57,8 +57,10 @@ public class ResidentEntertainmentGoal extends Goal {
     @Nullable
     private BlockPos target;
     private Phase phase = Phase.APPROACH;
-    /** 进区域之后过了多久（5 分钟到就结束）。 */
+    /** 进区域之后过了多久（娱乐：配置时长；自订区域：10 秒）。 */
     private int entertainTicks;
+    /** 这次外出事件是不是正常做完（true = 到点结束；false = 被打断 / 区域被删）。 */
+    private boolean finished;
     private int moodTicks;
     private int wanderCd;
     private int socialCheckCd;
@@ -94,15 +96,15 @@ public class ResidentEntertainmentGoal extends Goal {
         if (this.resident.stamina() <= ResidentEntity.EXHAUSTED_STAMINA_THRESHOLD) {
             return false;
         }
-        // 日程挑好的区域（没有 = 不启动，让原版漫步跑）
-        WorkZone planned = this.resident.schedule().entertainmentTarget();
+        // 日程挑好的区域：娱乐区（原行为）或自订区域（0.3.4alpha9：进区游荡 10 秒）
+        WorkZone planned = this.resident.schedule().leisureTarget();
         if (planned == null
                 || WorkZoneData.get(level).findByKey(planned.key()) == null) {
             return false;
         }
         BlockPos spot = pickSpot(level, planned);
         if (spot == null) {
-            // 这个区里找不到能站能走的点：放弃这次，回游荡，1 分钟后再试
+            // 这个区里找不到能站能走的点：放弃这次，回游荡，30 秒后再试
             this.resident.schedule().failEntertainmentPlan();
             return false;
         }
@@ -152,7 +154,7 @@ public class ResidentEntertainmentGoal extends Goal {
     @Override
     public void start() {
         this.phase = Phase.APPROACH;
-        this.entertainTicks = 0;
+        this.finished = false;
         this.moodTicks = 0;
         this.wanderCd = 0;
         this.socialCheckCd = 0;
@@ -197,8 +199,22 @@ public class ResidentEntertainmentGoal extends Goal {
         if (WorkZoneData.get(level).findByKey(this.zone.key()) == null) {
             return false;
         }
-        // 只有时长到才结束（心情满了也不提前走，14 号文档 2.7；时长走配置）
-        return this.phase != Phase.ENTERTAIN || ++this.entertainTicks <= durationTicks();
+        // 自订区域外出：离开区域就作废（0.3.4alpha9 主人确认版）
+        if (this.zone.isCustom() && !this.zone.inWorkRangeBody(this.resident)) {
+            return false;
+        }
+        // 只有时长到才结束（心情满了也不提前走）；自订区域固定 10 秒
+        if (this.phase != Phase.ENTERTAIN) {
+            return true;
+        }
+        int limit = this.zone.isCustom()
+            ? com.worldplayers.resident.schedule.ResidentSchedule.CUSTOM_EVENT_TICKS
+            : durationTicks();
+        if (++this.entertainTicks > limit) {
+            this.finished = true;
+            return false;
+        }
+        return true;
     }
 
     @Override
@@ -237,17 +253,34 @@ public class ResidentEntertainmentGoal extends Goal {
 
     private void enterEntertainment() {
         this.phase = Phase.ENTERTAIN;
-        this.entertainTicks = 0;
+        // 注意：不在这里把 entertainTicks 清零 —— 娱乐被打断后回来继续时保留已经过的时间
         this.moodTicks = 0;
         this.wanderCd = WANDER_INTERVAL;
         this.resident.getNavigation().stop();
-        // 到了：日程从这一刻开始照常计自由时间（14 号文档 3.9）
+        // 到了：+5% 心情（每次外出只给一次）由日程统一处理
         this.resident.schedule().onEntertainmentArrived();
-        // 抵达后状态「娱乐」，不显示地点名（14 号文档 2.3）
-        this.resident.setWorkActivity(ResidentJobs.ENTERTAINING, "");
+        if (this.zone != null && this.zone.isCustom()) {
+            // 自订区域：进区游荡 10 秒，状态仍显示「闲逛（区域名）」
+            this.resident.setWorkActivity(ResidentJobs.STROLLING, this.zone.name());
+        } else {
+            // 抵达后状态「娱乐」，不显示地点名（14 号文档 2.3）
+            this.resident.setWorkActivity(ResidentJobs.ENTERTAINING, "");
+        }
     }
 
     private void tickEntertain(ServerLevel level) {
+        if (this.zone != null && this.zone.isCustom()) {
+            // 自订区域：只在区域内换位置，不加娱乐心情、不做娱乐社交
+            if (--this.wanderCd <= 0) {
+                this.wanderCd = WANDER_INTERVAL;
+                BlockPos spot = pickSpot(level, this.zone);
+                if (spot != null) {
+                    this.resident.getNavigation().moveTo(spot.getX() + 0.5D, spot.getY(),
+                        spot.getZ() + 0.5D, 0.6D);
+                }
+            }
+            return;
+        }
         // 每 10 秒 +0.5% 心情
         if (++this.moodTicks >= MOOD_INTERVAL) {
             this.moodTicks = 0;
@@ -336,14 +369,30 @@ public class ResidentEntertainmentGoal extends Goal {
         this.resident.getNavigation().stop();
         // 前往 / 娱乐两种临时状态都清掉，回到「闲逛」
         this.resident.clearWorkActivity();
-        // 告诉日程：这次娱乐结束了（回到游荡，1 分钟后再考虑）
-        this.resident.schedule().onEntertainmentEnded();
+        // 0.3.4alpha9：正常到点 → 结束这次外出；区域被删 → 作废；被打断 → 娱乐区留着回去继续，
+        // 自订区域直接作废（主人 2026-12-15：其他区域被打断回游荡 30 秒后再选）
+        boolean zoneGone = this.zone != null && this.resident.level() instanceof ServerLevel level
+            && WorkZoneData.get(level).findByKey(this.zone.key()) == null;
+        // 娱乐区被打断（计划还在）→ 保留已进行的时长，回去后接着计时
+        boolean resumeKept = !this.finished && !zoneGone && this.zone != null
+            && this.zone.isEntertainment()
+            && this.resident.schedule().outingTarget() != null;
+        if (this.finished) {
+            this.resident.schedule().onEntertainmentEnded();
+        } else if (zoneGone) {
+            this.resident.schedule().failEntertainmentPlan();
+        } else {
+            this.resident.schedule().onOutingInterrupted();
+        }
         this.zone = null;
         this.target = null;
         this.phase = Phase.APPROACH;
         this.socialTicks = 0;
         this.socialPartner = null;
-        this.entertainTicks = 0;
+        if (!resumeKept) {
+            this.entertainTicks = 0;
+        }
+        this.finished = false;
     }
 
     @Override

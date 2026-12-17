@@ -42,10 +42,68 @@ public final class JecMatch {
         if (text == null || query == null || query.isEmpty()) {
             return false;
         }
+        if (!HAS_STARTS_WITH) {
+            // 4.5.27 的 Match 没有 startsWith；没有就干脆不调，免得多项搜索时每次都抛 NoSuchMethodError
+            return false;
+        }
         try {
             return me.towdium.jecharacters.utils.Match.startsWith(text, query);
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    /** 运行期的 JEC 有没有 {@code Match.startsWith(String, String)}（4.5.27 没有，4.5.30 才有）。 */
+    private static final boolean HAS_STARTS_WITH = detectStartsWith();
+
+    private static boolean detectStartsWith() {
+        try {
+            me.towdium.jecharacters.utils.Match.class
+                .getMethod("startsWith", String.class, String.class);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 中文文本的拼音键（给搜索按「匹配到多少」计分用）：{@code [全拼, 首字母]}，小写、去声调。
+     *
+     * <p>只取每个字的第一读音；遇到非汉字 / 查不到读音的字跳过。没有 JEC / 取不到返回 {@code null}。
+     * 调用方要先查 {@link #available()}。</p>
+     */
+    @javax.annotation.Nullable
+    public static String[] pinyinKeys(String text) {
+        if (text == null || text.isEmpty()) {
+            return null;
+        }
+        try {
+            me.towdium.pinin.PinIn context = me.towdium.jecharacters.utils.Match.context;
+            StringBuilder full = new StringBuilder();
+            StringBuilder initials = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (ch < 0x4E00 || ch > 0x9FFF) {
+                    continue;
+                }
+                me.towdium.pinin.elements.Char element = context.getChar(ch);
+                if (element == null || element.pinyins() == null || element.pinyins().length == 0) {
+                    continue;
+                }
+                String pinyin = element.pinyins()[0].toString().replaceAll("[0-9]", "")
+                    .toLowerCase(java.util.Locale.ROOT);
+                if (pinyin.isEmpty()) {
+                    continue;
+                }
+                full.append(pinyin);
+                initials.append(pinyin.charAt(0));
+            }
+            if (full.isEmpty()) {
+                return null;
+            }
+            return new String[]{full.toString(), initials.toString()};
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

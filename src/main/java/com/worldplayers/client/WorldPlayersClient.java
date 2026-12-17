@@ -46,6 +46,7 @@ public final class WorldPlayersClient {
                 public void onResourceManagerReload(
                         net.minecraft.server.packs.resources.ResourceManager resourceManager) {
                     BlockSearch.invalidate();
+                    ItemSearch.invalidate();
                 }
             });
     }

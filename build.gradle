@@ -6,6 +6,10 @@ plugins {
 version = mod_version
 group = mod_group_id
 base { archivesName = 'WorldPlayers' }
+// 0.3.4alpha15 起：发布文件名带加载器与 MC 版本，例：WorldPlayers-0.4.0-neoforge-1.21.1.jar
+tasks.named('jar') {
+    archiveFileName = "WorldPlayers-${mod_version}-neoforge-${minecraft_version}.jar"
+}
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(java_version as int)
 

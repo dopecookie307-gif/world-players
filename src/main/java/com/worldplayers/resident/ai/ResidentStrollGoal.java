@@ -60,10 +60,10 @@ public class ResidentStrollGoal extends WaterAvoidingRandomStrollGoal {
         if (!this.resident.schedule().isFree()) {
             return false;
         }
-        // 日程已经排好了娱乐计划（游荡满 1 分钟挑中的娱乐区）：这一趟让给娱乐 goal。
-        // 0.3.3alpha1 A：游荡已注册在娱乐之前，不让路就会把娱乐计划一直顶到日程 3 分钟兜底超时；
-        // 抵达娱乐区 / 放弃 / 结束的时候日程会清掉计划，之后自然恢复游荡。
-        if (this.resident.schedule().entertainmentTarget() != null) {
+        // 日程排好了外出计划（0.3.4alpha9：自订 / 娱乐 / 基地）：这一趟让给外出 goal。
+        // 游荡已注册在娱乐之前，不让路就会把外出计划一直顶到兜底超时；
+        // 抵达 / 放弃 / 结束时日程会清掉计划，之后自然恢复游荡。
+        if (this.resident.schedule().outingTarget() != null) {
             return false;
         }
         // 体力见底又有床：回床待着，别在床边晃来晃去（没床的照旧闲逛；已放弃睡觉的也照旧）

@@ -227,6 +227,10 @@ public class ResidentWorkGoal extends Goal {
                     || (this.zone.isFill() && this.zone.projectBlock().isEmpty()))) {
             this.zone = null;
         }
+        // 0.3.4alpha12：工程刚点开始（或新绑工作）→ 先等工具检查 / 去基地取工具，别先跑到工地挖一格
+        if (this.zone != null && this.resident.toolCheckRequested()) {
+            return false;
+        }
         return this.zone != null;
     }
 

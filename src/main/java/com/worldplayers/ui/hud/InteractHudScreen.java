@@ -77,6 +77,7 @@ public final class InteractHudScreen extends Screen {
     private WpButton workButton;
     private WpButton idleButton;
     private WpButton sleepButton;
+    private WpButton supplyButton;
     private WpButton chatButton;
     private WpButton inventoryButton;
     private WpButton bedButton;
@@ -141,10 +142,17 @@ public final class InteractHudScreen extends Screen {
         this.idleButton.tooltip(() -> isCurrentFree() ? freeTimeLine() : null);
         this.sleepButton.tooltip(() -> this.hasBed
             ? null : Component.translatable("gui.worldplayers.interact.tooltip.no_bed"));
+        // 基地补给（0.3.4alpha11）：在「回家休息」下方；按下即发动作并关掉 HUD
+        // 0.3.4alpha12：按钮不要 hover 提示（主人要求，其他按钮保持原样）
+        this.supplyButton = actionButton(Action.SUPPLY, "gui.worldplayers.interact.supply");
+        this.supplyButton.onPress(() -> {
+            this.send(Action.SUPPLY);
+            this.onClose();
+        });
 
         WpButtonBar left = new WpButtonBar(WpButtonBar.Axis.VERTICAL, SPACING);
         left.add(this.followButton).add(this.standButton).add(this.workButton)
-            .add(this.idleButton).add(this.sleepButton);
+            .add(this.idleButton).add(this.sleepButton).add(this.supplyButton);
         // 左列往下让出左上角的「名字 + 工作地点」（2026-12-11 晚主人：只移左列）。
         // 屏幕太矮（例如 GUI 缩放拉满、窗口只有 120 高）时优先保证整列不越出屏幕底。
         int leftTop = Math.min(LEFT_BUTTON_TOP,
@@ -202,6 +210,8 @@ public final class InteractHudScreen extends Screen {
         this.idleButton.state(true, idle && this.phase == 1);
         // 回家休息：有床才可点；休息阶段 = 已按下
         this.sleepButton.state(this.hasBed, this.hasBed && this.phase == 2);
+        // 基地补给：永远可点（没有基地时居民会随机说「找不到基地」聊天池）
+        this.supplyButton.state(true, false);
         this.chatButton.state(true, false);
         this.inventoryButton.state(true, false);
         // 分配床铺只在流浪（无床）时出现

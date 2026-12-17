@@ -22,6 +22,9 @@ import net.minecraft.world.phys.Vec3;
  * 这里只放不依赖 `super` 的部分。</p>
  */
 final class ResidentCombatBody {
+    /** 0.3.4alpha15：挥出攻击后盾牌保持降下的 tick 数（约一次挥击动画，6 tick）。 */
+    private static final int SHIELD_LOWER_TICKS = 6;
+
     private final ResidentEntity entity;
 
     ResidentCombatBody(ResidentEntity entity) {
@@ -38,13 +41,17 @@ final class ResidentCombatBody {
         if (this.entity.shieldDisabledTicks > 0) {
             this.entity.shieldDisabledTicks--;
         }
+        if (this.entity.shieldLoweredTicks > 0) {
+            this.entity.shieldLoweredTicks--;
+        }
         boolean shieldInOffhand = this.entity.getOffhandItem().getItem()
             instanceof net.minecraft.world.item.ShieldItem;
         boolean rangedInHand = this.entity.getMainHandItem().getItem()
             instanceof net.minecraft.world.item.ProjectileWeaponItem;
         // 进食中不许举盾/格挡（副手被食物占着；吃完立刻恢复）
         boolean want = shieldInOffhand && !rangedInHand && this.entity.getTarget() != null
-            && this.entity.shieldDisabledTicks <= 0 && this.entity.isAlive()
+            && this.entity.shieldDisabledTicks <= 0 && this.entity.shieldLoweredTicks <= 0
+            && this.entity.isAlive()
             && !this.entity.isDeadOrDying() && !this.entity.isEatingFood();
         if (want) {
             if (!this.entity.isUsingItem()) {
@@ -54,6 +61,23 @@ final class ResidentCombatBody {
                 && this.entity.getUseItem().getItem() instanceof net.minecraft.world.item.ShieldItem) {
             this.entity.stopUsingItem();
         }
+    }
+
+    /**
+     * 0.3.4alpha15：居民挥出攻击的瞬间把盾降下（约一次挥击时间），不再一边砍人一边保持绝对防御。
+     * 只放下正在用的盾，不会误停进食 / 弩等其他使用中的物品。
+     */
+    void lowerShieldForAttack() {
+        if (this.entity.isUsingItem()
+                && this.entity.getUseItem().getItem() instanceof net.minecraft.world.item.ShieldItem) {
+            this.entity.stopUsingItem();
+        }
+        this.entity.shieldLoweredTicks = SHIELD_LOWER_TICKS;
+    }
+
+    /** 0.3.4alpha15：盾牌只挡面前 180°（攻击者在正面 ±90° 内 → 方向点积 &lt; 0）。 */
+    static boolean blocksFromFront(double dot) {
+        return dot < 0.0D;
     }
 
     /** 距离下一次"满力挥击"还需要几 tick（武器攻速越高越短）。 */
@@ -173,6 +197,10 @@ final class ResidentCombatBody {
         net.minecraft.core.BlockPos origin = this.entity.blockPosition();
         // 只认「真的卡在方块里」（碰撞箱相交）。站进作物 / 地毯 / 雪片不该被传送走。
         if (!this.entity.isInWall()) {
+            return false;
+        }
+        // 0.3.4alpha12：基地存取期间不允许任何传送（卡方块自救也不例外）
+        if (this.entity.isInBaseAccess()) {
             return false;
         }
         // 按**距离由近到远**找落脚点，别按包围盒遍历顺序随便挑一个。

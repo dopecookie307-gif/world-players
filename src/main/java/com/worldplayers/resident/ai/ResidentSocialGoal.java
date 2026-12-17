@@ -92,6 +92,14 @@ public class ResidentSocialGoal extends Goal {
                 || !this.resident.canLookAround()) {
             return false;
         }
+        // 2026-12-14（0.3.4alpha3）：睡觉中的居民不参与社交（哪怕被点名）
+        if (this.resident.isSleeping() || ResidentJobs.SLEEPING.equals(this.resident.activityKey())) {
+            return false;
+        }
+        // 0.3.4alpha12：基地存取期间（含通勤 / 存 / 取 / 合成）不发起 / 不接受社交
+        if (this.resident.isInBaseAccess()) {
+            return false;
+        }
         ResidentSocial self = this.resident.socialSystem();
         // 被点名：对方已经把配对写到我身上了（不检查冷却——被给者可能是 B 触发的紧急情况）
         ResidentEntity requested = self.partner();
@@ -174,6 +182,10 @@ public class ResidentSocialGoal extends Goal {
             return false;
         }
         if (!ResidentJobs.IDLE.equals(this.resident.jobKey())) {
+            return false;
+        }
+        // 0.3.4alpha12：任一方开始基地存取 → 立刻中止社交
+        if (this.resident.isInBaseAccess() || this.partner.isInBaseAccess()) {
             return false;
         }
         // 打起来 / 被玩家翻背包 → 中止
@@ -355,7 +367,8 @@ public class ResidentSocialGoal extends Goal {
         for (ResidentEntity other : level.getEntitiesOfClass(ResidentEntity.class,
                 this.resident.getBoundingBox().inflate(SEARCH_RANGE),
                 other -> other != this.resident && other.isAlive())) {
-            if (!ResidentJobs.IDLE.equals(other.jobKey()) || other.isInCombat()) {
+            if (!ResidentJobs.IDLE.equals(other.jobKey()) || other.isInCombat()
+                    || other.isInBaseAccess()) {
                 continue;
             }
             ResidentSocial social = other.socialSystem();

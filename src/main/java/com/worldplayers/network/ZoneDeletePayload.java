@@ -46,6 +46,8 @@ public record ZoneDeletePayload(String name, BlockPos origin) implements CustomP
                     net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(online,
                         new ZoneListPayload(data.zones()));
                 }
+                // 删掉的可能是基地：刷新基地内容快照（基地阶段 2，0.3.4alpha4）
+                com.worldplayers.domain.service.BaseService.syncAll(player.server);
             }
         });
     }

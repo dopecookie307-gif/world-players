@@ -194,8 +194,9 @@ final class RanchWork {
             return;
         }
         List<Animal> animals = this.animals(level, zone);
-        // 已经到最大数量：跳过喂养（也不翻背包），直接进屠宰
-        if (animals.size() >= zone.animalMax()) {
+        // 超过最大数量才跳过喂养、直接进屠宰；正好等于上限时仍喂一轮（繁殖出下一只 → 屠宰压回来），
+        // 否则「数量 == 上限」时繁殖 / 屠宰两边都跳过 → 员工只剩每 60 秒等剪毛，看起来就是站着挂机（0.3.4alpha17）。
+        if (animals.size() > zone.animalMax()) {
             cycle.enterButcher(now);
             return;
         }
@@ -278,16 +279,17 @@ final class RanchWork {
         cycle.enterButcher(now);
     }
 
-    /** 最近的、能吃饲料的成年动物（未在繁殖冷却）。 */
+    /**
+     * 最近的、未在繁殖冷却的成年动物。**不在这里过滤「背包有没有饲料」** ——
+     * 否则没饲料时会直接返回 null、悄悄跳过这一轮（连「缺饲料」喊话都不会出）。
+     * 饲料检查留给调用方的 {@link #hasFoodFor} 分支（会喊话）。
+     */
     @Nullable
     private Animal findFeedTarget(List<Animal> animals) {
         Animal best = null;
         double bestDistance = Double.MAX_VALUE;
         for (Animal animal : animals) {
             if (!animal.isAlive() || animal.isBaby() || animal.isInLove()) {
-                continue;
-            }
-            if (!this.hasFoodFor(animal)) {
                 continue;
             }
             double distance = this.resident.distanceToSqr(animal);

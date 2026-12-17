@@ -64,6 +64,27 @@ public final class PathRoute {
 
     /** 认为「同一层」的垂直差（格）。 */
     private static final int SAME_FLOOR_DY = 2;
+    /**
+     * 离目的地这么近（格）就交给原版寻路直接走、不绕路网（0.3.4alpha13）。
+     * 注意：这个「近」只在**同层**才算数 —— 跨楼层的目标哪怕直线距离很近也要走路网，
+     * 否则路网会在中途（例如一楼床正下方）把控制权交回原版，原版爬不上最后一段楼梯。
+     */
+    public static final double DIRECT_WALK_DISTANCE = 12.0D;
+    /** 直接走允许的最大垂直差（格）：站在楼梯中间差 2~3 格不算同层，仍交给路网。 */
+    private static final int DIRECT_WALK_SAME_FLOOR_DY = 1;
+
+    /**
+     * 这个目标能不能「太近 → 直接走原版寻路」（aria 卡一楼，0.3.4alpha13）。
+     *
+     * @param from 居民当前脚所在格
+     * @param to   目的地格
+     */
+    public static boolean directWalkAllowed(BlockPos from, BlockPos to) {
+        if (Math.abs(from.getY() - to.getY()) > DIRECT_WALK_SAME_FLOOR_DY) {
+            return false;
+        }
+        return from.distSqr(to) <= DIRECT_WALK_DISTANCE * DIRECT_WALK_DISTANCE;
+    }
     /** 垂直距离的折算权重：跨一层 ≈ 多走 4 格水平距离。 */
     private static final double VERTICAL_WEIGHT = 4.0D;
     /** 「就在附近」的水平距离（优先挑同层又近的入口，别让人为了上路网横穿半栋楼）。 */

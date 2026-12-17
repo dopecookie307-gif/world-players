@@ -52,6 +52,12 @@ public record ResidentSettingsPayload(int entityId, String name, int model, Stri
                 return;
             }
             resident.setDisplayName(payload.name());
+            // 步骤 5（0.3.4alpha10）：首次把居民命名为「李三光」或「Resident Nice」（不区分大小写）→ 隐藏史诗成就
+            String renamed = payload.name() == null ? "" : payload.name().strip();
+            if (renamed.equals("李三光") || renamed.equalsIgnoreCase("Resident Nice")) {
+                com.worldplayers.server.Achievements.award(player,
+                    com.worldplayers.server.Achievements.RESIDENT_NICE);
+            }
             resident.setModelType(payload.model());
             if (payload.skin() != null && !payload.skin().isBlank()) {
                 resident.setSkinName(payload.skin());

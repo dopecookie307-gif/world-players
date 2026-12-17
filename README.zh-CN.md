@@ -6,7 +6,7 @@
 寻路与完整战斗系统；0.3.0 起还能划工作区、按日程过日子，有心情、体力与饥饿；0.3.1 起更能走
 **玩家手画的路径网**，不用再陪着上楼下楼。
 
-> **状态：v0.3.2**（2026-12-13）。可以正常玩，仍在继续开发。
+> **状态：v0.4.0**（2026-12-17）。可以正常玩，仍在继续开发。
 > 精确数值见 [docs/MECHANICS.zh-CN.md](docs/MECHANICS.zh-CN.md)，版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 > English README: [README.md](README.md)
 

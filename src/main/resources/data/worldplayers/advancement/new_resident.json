@@ -1,0 +1,29 @@
+{
+  "parent": "worldplayers:mayor_dream",
+  "criteria": {
+    "done": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "display": {
+    "description": {
+      "translate": "advancements.worldplayers.new_resident.description"
+    },
+    "icon": {
+      "components": {
+        "minecraft:profile": "Alex"
+      },
+      "count": 1,
+      "id": "minecraft:player_head"
+    },
+    "title": {
+      "translate": "advancements.worldplayers.new_resident.title"
+    }
+  },
+  "requirements": [
+    [
+      "done"
+    ]
+  ],
+  "sends_telemetry_event": true
+}

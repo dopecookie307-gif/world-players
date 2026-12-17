@@ -270,6 +270,60 @@ public final class ResidentCombat {
             target.getX(), target.getY(target.getBbHeight() / 3.0D), target.getZ());
     }
 
+    /**
+     * 解弹道（0.3.4alpha18）：给定箭的出生点、瞄点和初速，求发射方向，让箭在飞过水平距离时
+     * 正好经过瞄点（而不是像旧版那样固定加「水平距离 × 0.2」的提前量）。
+     *
+     * <p>旧版照骷髅的 1.6 速度 + `水平 × 0.2` 提前量：1.6 的箭飞 10 格只掉 ~0.6 格，多抬的 ~1.3 格
+     * 会让箭在平地都从目标头顶上方 ~1 格掠过（只有打高个子的躯干才偶尔命中，目标矮一点 / 低一点就全飞过头）。
+     * 这里直接用和原版箭一致的离散物理（每 tick 位置 += 速度；速度 ×0.99；y -= 0.05）反解竖直分量，
+     * 对水平距离 / 高低差都成立。</p>
+     *
+     * @return 发射方向向量（不需要归一化，`Projectile#shoot` 会自己归一化再乘速度）
+     */
+    public static net.minecraft.world.phys.Vec3 ballisticDirection(
+            net.minecraft.world.phys.Vec3 from, net.minecraft.world.phys.Vec3 aim, double velocity) {
+        double dx = aim.x - from.x;
+        double dy = aim.y - from.y;
+        double dz = aim.z - from.z;
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        if (horizontal < 1.0E-4D || velocity <= 0.0D) {
+            return new net.minecraft.world.phys.Vec3(dx, dy, dz);
+        }
+        // 竖直分量越大，到达时高度越高（在可及范围内单调），二分求解
+        double low = -horizontal - 1.0D;
+        double high = horizontal + 1.0D;
+        for (int i = 0; i < 32; i++) {
+            double mid = (low + high) * 0.5D;
+            if (arrivalHeight(horizontal, mid, velocity) < dy) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        return new net.minecraft.world.phys.Vec3(dx, (low + high) * 0.5D, dz);
+    }
+
+    /** 从出生点出发、竖直方向分量 {@code vertical}、初速 {@code velocity} 的箭，飞完 {@code horizontal} 时的高度。 */
+    private static double arrivalHeight(double horizontal, double vertical, double velocity) {
+        double length = Math.sqrt(horizontal * horizontal + vertical * vertical);
+        double vx = velocity * horizontal / length;
+        double vy = velocity * vertical / length;
+        double x = 0.0D;
+        double y = 0.0D;
+        for (int i = 0; i < 200; i++) {
+            if (x + vx >= horizontal) {
+                // 在「这一 tick 的位移线段」上插值取高度 —— 原版实体命中就是按这条线段判定的
+                return y + vy * (horizontal - x) / vx;
+            }
+            x += vx;
+            y += vy;
+            vx *= 0.99D;
+            vy = vy * 0.99D - 0.05D;
+        }
+        return y;
+    }
+
     /** 从 {@code from} 到 {@code to} 之间有没有方块挡着（MISS = 通透）。 */
     public static boolean canSeeFrom(net.minecraft.world.level.Level level, Entity viewer,
                                      net.minecraft.world.phys.Vec3 from,
@@ -413,14 +467,16 @@ public final class ResidentCombat {
                 continue;
             }
             ItemStack stack = inventory.getItem(slot);
-            if (stack.isEmpty() || stack.getItem() instanceof ProjectileWeaponItem) {
+            if (stack.isEmpty() || stack.getItem() instanceof ProjectileWeaponItem
+                    || com.worldplayers.resident.base.BaseItemRules.isKnife(stack)) {
+                // 菜刀（#c:tools/knife）是工具，不进近战武器候选（0.3.4alpha12）
                 continue;
             }
             double damage = attackDamage(stack);
             if (damage <= 0.0D) {
                 continue;
             }
-            if (stack.is(ItemTags.SWORDS)) {
+            if (isSword(stack)) {
                 if (damage > bestSwordDamage) {
                     bestSwordDamage = damage;
                     bestSword = slot;
@@ -683,13 +739,19 @@ public final class ResidentCombat {
         inventory.setItem(slot, previous);
     }
 
-    /** 把近战武器换到主手（已经拿着近战武器就不动）。 */
+    /** 把近战武器换到主手（已经拿着非菜刀的近战武器就不动）。 */
     public static void equipMeleeWeapon(ResidentEntity resident) {
         ItemStack main = resident.getItemBySlot(EquipmentSlot.MAINHAND);
         if (!main.isEmpty() && !(main.getItem() instanceof ProjectileWeaponItem)
+                && !com.worldplayers.resident.base.BaseItemRules.isKnife(main)
                 && attackDamage(main) > 0.0D) {
             return;
         }
+        equipSlot(resident, bestMeleeSlot(resident.inventory()));
+    }
+
+    /** 把背包里最强的近战武器换到主手（已有更好的也会换；装备升级用，0.3.4alpha12）。 */
+    public static void equipBestMeleeWeapon(ResidentEntity resident) {
         equipSlot(resident, bestMeleeSlot(resident.inventory()));
     }
 
@@ -704,9 +766,9 @@ public final class ResidentCombat {
         return damage;
     }
 
-    /** 剑类：触发横扫。 */
+    /** 剑类：触发横扫（菜刀即使是 #c:tools/sword 也不算剑，0.3.4alpha12）。 */
     public static boolean isSword(ItemStack stack) {
-        return stack.is(ItemTags.SWORDS);
+        return !com.worldplayers.resident.base.BaseItemRules.isKnife(stack) && stack.is(ItemTags.SWORDS);
     }
 
     // ------------------------------------------------------------------

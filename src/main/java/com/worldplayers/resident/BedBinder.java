@@ -198,6 +198,9 @@ public final class BedBinder {
             0.6F, 1.2F);
 
         bindBed(player, level, bedPos, resident, "");
+        // 步骤 5（0.3.4alpha10）：首次用手册对床招募新居民 → 成就「一位新居民入住」
+        com.worldplayers.server.Achievements.award(player,
+            com.worldplayers.server.Achievements.NEW_RESIDENT);
     }
 
     private static void assignBed(ServerPlayer player, ServerLevel level, BlockPos bedPos, UUID residentId) {

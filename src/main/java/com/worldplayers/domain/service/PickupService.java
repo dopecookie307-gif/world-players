@@ -68,6 +68,7 @@ public final class PickupService {
         return item != null
             && item.isAlive()
             && item.getAge() >= ResidentEntity.PICKUP_DELAY_TICKS
+            && !item.hasPickUpDelay()
             && resident.canPickupNow(item)
             && resident.inventory().canAccept(item.getItem())
             && pickupAllowedNow(resident, item);

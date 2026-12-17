@@ -66,6 +66,8 @@ public class WorkZoneDetailScreen extends Screen {
     public static final int FROM_REGION = 0;
     public static final int FROM_SUBTYPE = 1;
     public static final int FROM_MEMBERS = 2;
+    /** 从「基地仓储 → 基地 >」进来的基地子类：返回时要回基地仓储栏。 */
+    public static final int FROM_SUBTYPE_STORAGE = 3;
 
     /** 员工选择清单一屏可见行数 / 右侧滚动条宽度（2026-11-22 加滚动）。 */
     private static final int PICKER_ROWS = 10;
@@ -79,6 +81,8 @@ public class WorkZoneDetailScreen extends Screen {
     private int pageLeft;
     private int pageTop;
     private int scroll;
+    /** 正在拖详情页滚动条（2026-12-15 主人要求：鼠标拖拽拉动）。 */
+    private boolean scrollDragging;
 
     /** 标题里「区域名称」的屏幕区域（悬浮高亮 + 点击改名）。 */
     private int titleNameX;
@@ -183,6 +187,7 @@ public class WorkZoneDetailScreen extends Screen {
         this.pageLeft = (this.width - this.theme.pageWidth()) / 2;
         this.pageTop = (this.height - this.theme.pageHeight()) / 2;
         this.scroll = 0;
+        this.scrollDragging = false;
         if (this.zone.isEntertainment()) {
             this.descEditor.setText(this.zone.description());
         }
@@ -195,6 +200,10 @@ public class WorkZoneDetailScreen extends Screen {
         // 渔场只有 1 个员工栏（主人 2026-11-23）：旧存档里多出来的员工直接不显示
         while (this.employees.size() > this.staffSlots()) {
             this.employees.remove(this.employees.size() - 1);
+        }
+        // 基地：打开详情页时请服务端补发一份内容快照（基地阶段 2，0.3.4alpha4）
+        if (this.zone.isBase()) {
+            BaseStore.requestRefresh();
         }
         // 填充工程：方块输入框（有输入框的页面不模糊，见 renderBackground）
         if (this.zone.isFill()) {
@@ -397,6 +406,8 @@ public class WorkZoneDetailScreen extends Screen {
         if (this.zone.isCustom()) {
             h += LINE_H + STATUS_ROW;
         }
+        // 基地内容 / 基地详情（基地阶段 2，0.3.4alpha4）
+        h += BaseDetailSection.height(this.zone);
         return h;
     }
 
@@ -413,6 +424,42 @@ public class WorkZoneDetailScreen extends Screen {
     /** 道路 / 禁行 / 娱乐区域没有员工；其它类型（农田等）正常显示（元数据表 deployable）。 */
     private boolean showEmployees() {
         return this.zone.hasEmployeeSlots();
+    }
+
+    /** 详情页滚动条的轨道矩形（和 {@link #renderContent} 里画的一致）。 */
+    private int[] scrollbarTrack() {
+        int contentTop = this.pageTop + CONTENT_TOP;
+        int viewH = this.theme.pageHeight() - CONTENT_TOP - CONTENT_BOTTOM;
+        int sx = this.pageLeft + this.theme.pageWidth() - 8;
+        return new int[]{sx, contentTop, viewH};
+    }
+
+    /** 鼠标在详情页滚动条上（只有内容超出一屏才画 / 才响应）。 */
+    private boolean isOverScrollbar(double mouseX, double mouseY) {
+        int totalH = contentHeight();
+        int[] track = scrollbarTrack();
+        int viewH = track[2];
+        if (totalH <= viewH) {
+            return false;
+        }
+        int sx = track[0];
+        return inside(mouseX, mouseY, sx - 2, track[1], SCROLL_W + 4, viewH);
+    }
+
+    /** 拖动滚动条 → 对应的像素滚动量。 */
+    private void scrollFromMouse(double mouseY) {
+        int totalH = contentHeight();
+        int[] track = scrollbarTrack();
+        int contentTop = track[1];
+        int viewH = track[2];
+        int maxScroll = Math.max(0, totalH - viewH);
+        if (maxScroll <= 0) {
+            return;
+        }
+        int thumb = Math.max(12, viewH * viewH / totalH);
+        float ratio = (float) ((mouseY - contentTop - thumb / 2.0D)
+            / Math.max(1, viewH - thumb));
+        this.scroll = Mth.clamp(Math.round(ratio * maxScroll), 0, maxScroll);
     }
 
     private void renderContent(GuiGraphics gui, int mouseX, int mouseY) {
@@ -495,6 +542,11 @@ public class WorkZoneDetailScreen extends Screen {
                 gui.drawString(this.font, text, x + 20, y + 4, this.theme.inkColor(), false);
                 y += FARM_LINE;
             }
+        }
+
+        // 基地内容 / 基地详情（基地阶段 2，0.3.4alpha4）
+        if (this.zone.isBase()) {
+            y = BaseDetailSection.render(gui, this.font, this.theme, this.zone, x, y);
         }
 
         gui.disableScissor();
@@ -1191,6 +1243,12 @@ public class WorkZoneDetailScreen extends Screen {
             }
             return true;
         }
+        // 详情页滚动条：按下拖拽（2026-12-15 主人要求；基地仓储的滚动条本来就能拖）
+        if (this.isOverScrollbar(mouseX, mouseY)) {
+            this.scrollDragging = true;
+            this.scrollFromMouse(mouseY);
+            return true;
+        }
 
         // 娱乐区域简介（14 号文档 1.8）：点框里 = 开始输入并把光标放到点击处；点外面 = 立即保存并失焦
         if (this.zone.isEntertainment()) {
@@ -1528,6 +1586,24 @@ public class WorkZoneDetailScreen extends Screen {
     }
 
     @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        if (this.scrollDragging) {
+            this.scrollFromMouse(mouseY);
+            return true;
+        }
+        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        if (this.scrollDragging) {
+            this.scrollDragging = false;
+            return true;
+        }
+        return super.mouseReleased(mouseX, mouseY, button);
+    }
+
+    @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
         if (this.picker.isOpen()) {
             if (this.picker.scrollBy(scrollY)) {
@@ -1535,6 +1611,7 @@ public class WorkZoneDetailScreen extends Screen {
             }
             return true;
         }
+
         if (this.pickerSlot >= 0) {
             int maxScroll = Math.max(0, this.pickerMembers().size() - PICKER_ROWS);
             if (maxScroll > 0 && scrollY != 0.0D) {
@@ -1656,6 +1733,7 @@ public class WorkZoneDetailScreen extends Screen {
         switch (this.from) {
             case FROM_MEMBERS -> ManualScreen.openMembers();
             case FROM_SUBTYPE -> ManualScreen.openRegion(this.fromZoneType);
+            case FROM_SUBTYPE_STORAGE -> ManualScreen.openRegion(this.fromZoneType, true);
             default -> this.minecraft.setScreen(new ManualScreen());
         }
     }

@@ -2,6 +2,7 @@ package com.worldplayers.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.worldplayers.WorldPlayers;
@@ -42,7 +43,20 @@ public final class WPCommands {
                 .then(Commands.argument("value", DoubleArgumentType.doubleArg(0.0D, 100.0D))
                     .executes(ctx -> setStamina(ctx, DoubleArgumentType.getDouble(ctx, "value")))))
             .then(Commands.literal("craft")
-                .executes(WPCommands::diagnoseCraft))
+                // 不带参数 = 旧的手工/插火把诊断；带物品参数 = 让「离玩家最近的居民」合成（alpha3 改格式）
+                .executes(WPCommands::diagnoseCraft)
+                .then(Commands.literal("plan")
+                    .then(Commands.argument("item", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                        .suggests(WPCraftCommand.ITEM_SUGGESTIONS)
+                        .executes(WPCraftCommand::planOnly)))
+                .then(Commands.argument("item", net.minecraft.commands.arguments.ResourceLocationArgument.id())
+                    .suggests(WPCraftCommand.ITEM_SUGGESTIONS)
+                    .executes(ctx -> WPCraftCommand.start(ctx, 1))
+                    .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
+                        .executes(ctx -> WPCraftCommand.start(ctx, IntegerArgumentType.getInteger(ctx, "count"))))))
+            .then(Commands.literal("base")
+                .then(Commands.literal("access")
+                    .executes(WPBaseCommand::forceAccess)))
             .then(Commands.literal("diag")
                 .executes(WPCommands::diagnoseResidents))
             .then(Commands.literal("instructions")
@@ -144,6 +158,17 @@ public final class WPCommands {
                 .append(" dest=").append(resident.destinationKey())
                 .append(" phase=").append(resident.schedule().phase())
                 .append(" stamina=").append(Math.round(resident.stamina()))
+                // 2026-12-16：进食排查用的现场字段（熟牛排不吃那条）
+                .append(" hunger=").append(Math.round(resident.hunger()))
+                .append(" hp=").append(Float.toString(Math.round(resident.getHealth() * 10.0F) / 10.0F))
+                .append("/").append(Float.toString(resident.getMaxHealth()))
+                .append(" eat=").append(resident.isEatingFood())
+                .append(" use=").append(resident.isUsingItem()
+                    ? resident.getUseItem().getItem().toString() : "-")
+                .append(" combat=").append(resident.isInCombat())
+                .append(" sleep=").append(resident.isSleeping())
+                .append(" hcd=").append(resident.hungerSystem().hurtEatCooldownTicks())
+                .append(" foodSlot=").append(resident.hungerSystem().foodSlotIndex())
                 .append(" navDone=").append(resident.getNavigation().isDone());
             var path = resident.getNavigation().getPath();
             if (path != null && path.getEndNode() != null) {
@@ -252,7 +277,7 @@ public final class WPCommands {
     }
 
     /** 最近的居民（32 格内）；找不到时已经把失败消息发给命令来源。 */
-    private static ResidentEntity nearestResident(CommandContext<CommandSourceStack> ctx) {
+    static ResidentEntity nearestResident(CommandContext<CommandSourceStack> ctx) {
         Entity source = ctx.getSource().getEntity();
         if (!(source instanceof Player player)) {
             ctx.getSource().sendFailure(Component.translatable("command.worldplayers.mood.no_player"));

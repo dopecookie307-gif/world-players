@@ -206,6 +206,11 @@ public final class ResidentHunger {
      * 持续的声音和碎屑由 {@link #tickEatingEffects} 自己补（服务端播）。</p>
      */
     private void tickEat() {
+        // 2026-12-14（0.3.4alpha3）：睡着的人不进食（主人要求）。
+        // 这条必须在最前面：睡觉时饥饿系统照常 tick，否则会出现「躺床上还在嚼面包」。
+        if (this.resident.isSleeping()) {
+            return;
+        }
         // 已经在吃了：交给原版推进
         if (this.resident.isEatingFood()) {
             return;
@@ -215,19 +220,21 @@ public final class ResidentHunger {
             return;
         }
         boolean inCombat = this.resident.isInCombat();
+        boolean hasTarget = this.resident.getTarget() != null;
         // 0.3.3alpha3（24 号 G）：5 秒冷却内不算"逃跑续命"，照正常规则（战斗时禁止进食）
-        boolean recovering = this.resident.needsCombatRecovery()
+        boolean recovering = inCombat && this.resident.needsCombatRecovery()
             && !this.resident.fleeEat().onCooldown();
-        if (inCombat && !recovering) {
+        if (EatCombatRule.blockedFromEating(inCombat, this.resident.needsCombatRecovery(),
+                this.resident.fleeEat().onCooldown(), hasTarget,
+                this.resident.fleeEat().reached())) {
             return;
         }
-        // 低血量逃跑中：**自身累计跑够 16 格**才允许吃（那条「离威胁 16 格」的门槛已删）
-        if (recovering && !this.resident.fleeEat().reached()) {
-            return;
-        }
+        // 真的在战斗、且已经跑够 16 格：逃跑续命（不看饥饿值、不排补血进食的 10 秒队）。
+        // 只是「最近被谁打过」的 30 秒宽限期没有目标、不会逃跑，按普通补血进食走（0.3.4alpha12）。
+        boolean fleeEating = recovering && hasTarget;
         float hunger = this.resident.hunger();
         // 逃跑续命时**不看饥饿值**（主人 2026-11-19）：血不够就吃，哪怕不饿
-        if (!recovering && hunger >= MAX - 0.5F) {
+        if (!fleeEating && hunger >= MAX - 0.5F) {
             return;
         }
         boolean hurt = this.resident.getHealth() < this.resident.getMaxHealth();
@@ -236,7 +243,7 @@ public final class ResidentHunger {
                 this.hurtEatCooldown--;
                 // 0.3.3alpha7：低血量逃生**不排这个 10 秒队** —— 战斗 goal 只让居民站住等 5 秒，
                 // 错过窗口就又是一轮「逃跑→站住→没吃上→回战斗」（主人实测的「有减速有战斗但没吃」）。
-                if (!recovering) {
+                if (!fleeEating) {
                     return;
                 }
             }
@@ -273,6 +280,11 @@ public final class ResidentHunger {
     /** 补血进食的节流剩余 tick（`/worldplayers diag` 用，0 = 下一 tick 就会尝试吃）。 */
     public int hurtEatCooldownTicks() {
         return this.hurtEatCooldown;
+    }
+
+    /** 上一轮挑中的食物槽位（`/worldplayers diag` 用，-1 = 没找到能吃的）。 */
+    public int foodSlotIndex() {
+        return this.foodSlot;
     }
 
     /**
@@ -339,6 +351,11 @@ public final class ResidentHunger {
      */
     private FoodProperties usableFood(ItemStack stack) {
         if (stack.isEmpty()) {
+            return null;
+        }
+        // 物品允许的食物名单（2026-12-15 晚）：名单禁止的食物对居民来说不是食物
+        if (!com.worldplayers.domain.service.ItemAllowanceService.isFoodAllowed(
+                this.resident.level(), stack)) {
             return null;
         }
         if (stack.is(NEGATIVE_FOOD_TAG)) {

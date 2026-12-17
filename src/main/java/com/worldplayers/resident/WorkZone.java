@@ -58,6 +58,13 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
      * 员工进来以后在区域里游荡、每 6 秒消耗 0.1 体力点，并在头顶显示详情页里写下的「工作状态」文字。
      */
     public static final String TYPE_CUSTOM = "custom";
+    /**
+     * 蓝图（2026-12-14，27 号文档）：**不是工作区域**——保存时只在玩家本机
+     * {@code schematics/<名>.nbt} 写一张原版结构文件（Create 同款），不进 {@code WorkZoneData}。
+     */
+    public static final String TYPE_BLUEPRINT = "blueprint";
+    /** 基地（2026-12-14，23 号 / 25 号文档）：存东西 + 加工 + 员工的区域；容器物品自动登记。 */
+    public static final String TYPE_BASE = "base";
     /** 一个工作区最多几个员工栏。 */
     public static final int MAX_EMPLOYEES = 5;
     /** 娱乐区简介的字符上限（14 号文档 8.3：防同步包 / 存档膨胀）。 */
@@ -259,6 +266,11 @@ public record WorkZone(String name, String type, BlockPos min, BlockPos max, Blo
     /** 是不是自订区域（2026-11-25：没有工作内容，只在区域里游荡 + 显示自定义状态）。 */
     public boolean isCustom() {
         return ZoneType.CUSTOM.equals(ZoneType.of(this.type));
+    }
+
+    /** 是不是基地（2026-12-14，23 号文档）：存东西 + 加工 + 员工的区域。 */
+    public boolean isBase() {
+        return ZoneType.BASE.equals(ZoneType.of(this.type));
     }
 
     /** 是不是挖掘工程。 */

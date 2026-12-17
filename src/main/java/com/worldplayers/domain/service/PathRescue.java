@@ -27,7 +27,8 @@ import net.minecraft.world.phys.Vec3;
  * <ul>
  *   <li>跟随 / 站立 / 睡觉 / 战斗 / 玩家正看着（HUD 或背包打开）→ 一律不救；</li>
  *   <li>只救「有明确目的地」的：回床（不是调试棒）、路网当前节点、上班路上的工作区、娱乐区；</li>
- *   <li>同一趟（同一目的地）最多 2 次，两次间隔 ≥ 10 秒；</li>
+ *   <li>每次救援之间至少间隔 10 秒（2026-12-15 主人要求：去掉「同一趟最多 2 次」的上限，
+ *       否则居民被传到没法移动的位置后这一趟再也救不出来）；</li>
  *   <li>不跨维度（只在当前 ServerLevel 里找格）、不传进未加载区块、不传进禁行区域；</li>
  *   <li>每次救援写一行 {@code [rescue]} 日志，方便和 {@code /worldplayers diag} 对上。</li>
  * </ul>
@@ -41,9 +42,7 @@ public final class PathRescue {
     private static final double MIN_TRAVEL = 5.0D;
     /** 每 10 tick 采样一次位置（比较坐标很便宜）。 */
     private static final int SAMPLE_TICKS = 10;
-    /** 同一趟最多救 2 次。 */
-    private static final int MAX_PER_TRIP = 2;
-    /** 两次救援之间至少 10 秒。 */
+    /** 两次救援之间至少 10 秒（不再限制每一趟的次数）。 */
     private static final int COOLDOWN_TICKS = 20 * 10;
     /** 离目的地太近就不救（已经快到了，传送会跳过目标）。 */
     private static final double MIN_TARGET_DISTANCE = 2.5D;
@@ -115,10 +114,9 @@ public final class PathRescue {
             state.rescues = 0;
             state.lastRescueTick = Long.MIN_VALUE;
         }
-        boolean tooMany = state.rescues >= MAX_PER_TRIP;
         boolean coolingDown = state.lastRescueTick != Long.MIN_VALUE
             && now - state.lastRescueTick < COOLDOWN_TICKS;
-        if (!tooMany && !coolingDown
+        if (!coolingDown
                 && teleportToward(level, resident, destination, now - state.windowStartTick)) {
             state.rescues++;
             state.lastRescueTick = now;
@@ -134,7 +132,7 @@ public final class PathRescue {
             return "";
         }
         long idle = Math.max(0L, resident.level().getGameTime() - state.lastRescueTick) / 20L;
-        return "rescue=" + state.rescues + "/" + MAX_PER_TRIP + " since=" + idle + "s";
+        return "rescue=" + state.rescues + " since=" + idle + "s";
     }
 
     /** 清掉这个居民的观察状态（死亡 / 睡觉 / 被玩家接管时）。 */
@@ -152,6 +150,21 @@ public final class PathRescue {
             return false;
         }
         if (!resident.canLookAround() || resident.isInCombat()) {
+            return false;
+        }
+        // 基地存取（含通勤 / 存 / 取 / 合成）期间不许救援传送：站在容器旁不算迷路
+        // （基地阶段 3 实测反馈 1.3，0.3.4alpha6）
+        if (resident.activityKey() != null) {
+            String activity = resident.activityKey();
+            if (ResidentJobs.SUPPLY.equals(activity) || ResidentJobs.STOCK.equals(activity)
+                    || ResidentJobs.HANDLING_BAG.equals(activity)
+                    || ResidentJobs.CRAFTING.equals(activity)) {
+                return false;
+            }
+        }
+        com.worldplayers.resident.ai.ResidentBaseAccessGoal access =
+            com.worldplayers.resident.ai.ResidentBaseAccessGoal.find(resident);
+        if (access != null && access.isRunning()) {
             return false;
         }
         return resident.level() instanceof ServerLevel;
@@ -202,10 +215,13 @@ public final class PathRescue {
                 return new Destination(target, "work:" + work.key());
             }
         }
-        // 4）去娱乐区的路上
-        WorkZone fun = resident.schedule().entertainmentTarget();
+        // 4）自由时间外出的路上（0.3.4alpha9：自订 / 娱乐 / 基地）
+        WorkZone fun = resident.schedule().outingTarget();
         if (fun != null && !fun.inWorkRangeBody(resident)) {
-            return new Destination(ResidentWorkGoal.zoneArrivalTarget(level, fun), "fun:" + fun.key());
+            BlockPos target = ResidentWorkGoal.zoneArrivalTarget(level, fun);
+            if (target != null) {
+                return new Destination(target, "fun:" + fun.key());
+            }
         }
         return null;
     }
@@ -249,10 +265,10 @@ public final class PathRescue {
                     stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D, 0.0D);
                 resident.teleportTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D);
                 resident.setDeltaMovement(Vec3.ZERO);
-                WorldPlayers.LOGGER.info("[rescue] {} {} -> {} (卡住 {}s, 本趟第 {}/{} 次) target={}",
+                WorldPlayers.LOGGER.info("[rescue] {} {} -> {} (卡住 {}s, 本趟第 {} 次) target={}",
                     resident.getName().getString(), from.toShortString(), stand.toShortString(),
                     stuckTicks / 20L, STATES.get(resident) == null ? 0 : STATES.get(resident).rescues + 1,
-                    MAX_PER_TRIP, destination.pos().toShortString());
+                    destination.pos().toShortString());
                 return true;
             }
         }

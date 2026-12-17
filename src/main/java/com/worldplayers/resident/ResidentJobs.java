@@ -109,6 +109,9 @@ public final class ResidentJobs {
     public static final String SUPPLY = "supply";
     public static final String STOCK = "stock";
 
+    /** 基地（2026-12-14，23 号 / 25 号文档）：基地区域的员工岗位。 */
+    public static final String BASE = "base";
+
     /**
      * 按工作区类型给一个工作状态 id（元数据表 {@link ZoneType#jobId()}；未知类型 / 旧存档 → 农田）。
      */
@@ -147,6 +150,7 @@ public final class ResidentJobs {
         register(ENTERTAINING, "job.worldplayers.entertaining");
         register(SUPPLY, "job.worldplayers.supply");
         register(STOCK, "job.worldplayers.stock");
+        register(BASE, "job.worldplayers.base");
     }
 
     /** 登记一种工作状态（重复登记会覆盖语言键，方便别的系统把同名状态接到自己的文案上）。 */

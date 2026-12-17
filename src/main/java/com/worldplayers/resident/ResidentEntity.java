@@ -139,6 +139,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 饥饿的消耗与补充（v0.2.11，见 {@link ResidentHunger}）。 */
     private final ResidentHunger hungerSystem = new ResidentHunger(this);
+    /** 随身水桶：自燃倒水 / 摔落前倒水（0.3.4alpha12）。 */
+    private final ResidentWaterBucket waterBucket = new ResidentWaterBucket(this);
 
     /** 社交需求与冷却（v0.3.0 T4，见 {@link ResidentSocial}）；动作在 {@code ResidentSocialGoal}。 */
     private final ResidentSocial socialSystem = new ResidentSocial(this);
@@ -175,6 +177,9 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 被斧头破盾后的冷却（tick）：这段时间里不举盾，和玩家被破盾的 5 秒一样。 */
     int shieldDisabledTicks;
+
+    /** 0.3.4alpha15：挥出攻击后盾牌保持降下的 tick 数（约一次挥击动画）。 */
+    int shieldLoweredTicks;
 
     /**
      * 这一次伤害是被盾牌挡下来的（记录发生时的 {@link #tickCount}）。
@@ -382,6 +387,13 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         this.goalSelector.addGoal(1, new com.worldplayers.resident.ai.ResidentOpenDoorGoal(this));
         // 战斗中优先级最高：一个 goal 统管近战/远程切换（6 格切近战、远了用弓弩）
         this.goalSelector.addGoal(1, new com.worldplayers.resident.ai.ResidentCombatGoal(this));
+        // 被命令指派的合成（0.3.4alpha2 基地阶段 0；alpha3 提到优先级 2 并排在路网 / 通勤之前）：
+        // 4 号会被跟随（3）/ 站立归位（3）一直压住 —— 跟随、站立模式下命令下去根本不会有反应（主人实测）；
+        // 同优先级「先注册先占 MOVE」，所以它压过路网 / 通勤，战斗（1）仍然能打断它。
+        this.goalSelector.addGoal(2, new com.worldplayers.resident.ai.ResidentCraftTaskGoal(this));
+        // 基地存取（0.3.4alpha5 基地阶段 3）：由 BaseAccessTracker / 调试命令触发；
+        // 抢占通勤 / 工作时它自己负责走到容器 / 工作台，战斗（1）仍然优先。
+        this.goalSelector.addGoal(2, new com.worldplayers.resident.ai.ResidentBaseAccessGoal(this));
         // 路网赶路（第二轮，2026-11-24）：去远处时先走路网、最后几格交还原版。
         // 必须**注册在通勤 goal 之前**；两个 goal 同为优先级 2、谁也顶不掉谁，
         // 所以通勤 goal 会在 canUse 里问 pathNetGoal.handlesTrip() 主动让路（0.3.1-alpha.5）。
@@ -406,6 +418,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         this.goalSelector.addGoal(4, new com.worldplayers.resident.ai.ResidentCraftingGoal(this));
         // 工作区员工：闲逛状态 + 有绑定工作区 → 在工作区域里走动（主人 2026-11-20），必须排在闲逛之前
         this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentWorkGoal(this));
+        // 自由时间随机外出的「基地目标」走路（0.3.4alpha9）：排在游荡 / 娱乐之前，外出计划期间占用 MOVE
+        this.goalSelector.addGoal(5, new com.worldplayers.resident.ai.ResidentOutingGoal(this));
         // 游荡（0.3.3alpha1 A，2026-12-13）：**必须注册在娱乐 goal 之前**。
         // 原版 GoalSelector#tick 的启动循环按「优先级 + 注册顺序」遍历，同为 5 号时先注册者先占 MOVE；
         // 以前娱乐在前，只要日程排好了娱乐目标，游荡的 canUse（WaterAvoidingRandomStrollGoal 要 MOVE 槽）
@@ -441,6 +455,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 用主手打人（伤害 / 附魔 / 触及距离全走原版属性）。 */
     public boolean attackWithMainHand(net.minecraft.world.entity.Entity target) {
+        // 0.3.4alpha15：挥出攻击的瞬间先把盾降下（不再攻击与绝对防御同时成立）
+        this.combatBody.lowerShieldForAttack();
         return this.doHurtTarget(target);
     }
 
@@ -493,12 +509,17 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     }
 
     /**
-     * 盾牌格挡判定：原版是"攻击者在视线前方 180°"，主人要 **正面 270°**（左右各 135°）。
+     * 盾牌格挡判定（0.3.4alpha15 改回 **面前 180°**；以前放宽到过正面 270°）。
      *
-     * <p>只放宽方向；伤害减免、盾耐久、附魔、斧头破盾全部继续走原版 {@code LivingEntity#hurt}。</p>
+     * <p>只挡正面半圈；伤害减免、盾耐久、附魔、斧头破盾全部继续走原版 {@code LivingEntity#hurt}。
+     * 居民挥出攻击的瞬间会降盾（{@link #attackWithMainHand} → {@code lowerShieldForAttack}），
+     * 降盾期间这里也直接判不格挡。</p>
      */
     @Override
     public boolean isDamageSourceBlocked(DamageSource source) {
+        if (this.shieldLoweredTicks > 0) {
+            return false;
+        }
         net.minecraft.world.entity.Entity direct = source.getDirectEntity();
         boolean piercing = direct instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow
             && arrow.getPierceLevel() > 0;
@@ -511,8 +532,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         }
         net.minecraft.world.phys.Vec3 toAttacker = sourcePos.vectorTo(this.position()).normalize();
         toAttacker = new net.minecraft.world.phys.Vec3(toAttacker.x, 0.0D, toAttacker.z);
-        // 原版：dot < 0（背后不挡）。放宽到 135°：dot < cos(45°)
-        return toAttacker.dot(this.getViewVector(1.0F)) < 0.7071D;
+        // 面前 180°：只有攻击者在正面半圈（点积 < 0）才挡
+        return ResidentCombatBody.blocksFromFront(toAttacker.dot(this.getViewVector(1.0F)));
     }
 
     /**
@@ -610,6 +631,10 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
             }
             // 饥饿的消耗与补充：走路按位移、合成按劳动、背包有食物就自己吃
             this.hungerSystem.tick(serverLevel);
+            // 随身水桶应急：自燃倒水 + 快速收回（0.3.4alpha12）
+            this.waterBucket.tick(serverLevel);
+            // 合成失败聊天池（0.3.4alpha9）：现在立刻发，仅清理死亡状态
+            com.worldplayers.resident.CraftFailChat.tick(serverLevel, this);
             // 社交触发 A：每 10 秒看一次自己还有没有饭吃（B 在 ResidentHunger#onStarveDamage 里即时挂）
             this.socialSystem.tick();
             // 体力自然衰减：每 4 分钟 −1%；**睡觉中 / 站立模式不扣**（2026-11-22 主人要求）
@@ -683,6 +708,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
             // U0 救援兜底（2026-12-12）：8 秒没走出 5 格且有明确目的地 → 朝目的地传约 5 格。
             // 放在 tick 末尾：只读位置与进行中的状态，不和上面的 AI / 日程抢时序。
             com.worldplayers.domain.service.PathRescue.tick(serverLevel, this);
+            // 基地存取触发（0.3.4alpha5 基地阶段 3）：只认真正「离开再进」+ 30 秒冷却。
+            com.worldplayers.domain.service.BaseAccessTracker.tick(serverLevel, this);
         }
     }
 
@@ -849,7 +876,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         for (net.minecraft.world.entity.item.ItemEntity item : level.getEntitiesOfClass(
                 net.minecraft.world.entity.item.ItemEntity.class,
                 this.getBoundingBox().inflate(1.8D),
-                e -> e.isAlive() && e.getAge() >= PICKUP_DELAY_TICKS && this.inventory.canAccept(e.getItem()))) {
+                e -> e.isAlive() && e.getAge() >= PICKUP_DELAY_TICKS && !e.hasPickUpDelay()
+                    && this.inventory.canAccept(e.getItem()))) {
             this.tryPickUp(item);
         }
     }
@@ -906,6 +934,8 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
 
     /** 菜单打开时登记（服务端）：停止移动与工作，原地站好。 */
     public void startViewing(Player player) {
+        // 玩家打开界面打断 AI：正在搬箱子的话先把容器合上（基地阶段 3 实测反馈 1.1）
+        com.worldplayers.resident.ai.ResidentBaseAccessGoal.closeOpenContainer(this);
         this.viewers.add(player.getUUID());
         this.getNavigation().stop();
         this.setDeltaMovement(Vec3.ZERO);
@@ -944,6 +974,20 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
             this.hurtMarked = true;
         }
         super.handleEntityEvent(id);
+    }
+
+    /**
+     * 坠落伤害（0.3.4alpha12）：身上带水桶时往脚下倒水规避这次坠落伤害（水几 tick 后收回）。
+     * 末影珍珠传送由原版 {@code resetFallDistance()} 处理，不会走到这里，所以不会白倒水。
+     */
+    @Override
+    public boolean causeFallDamage(float fallDistance, float damageMultiplier,
+                                   net.minecraft.world.damagesource.DamageSource source) {
+        if (!this.level().isClientSide && this.level() instanceof ServerLevel serverLevel
+                && this.waterBucket.softenFall(serverLevel, fallDistance)) {
+            return false;
+        }
+        return super.causeFallDamage(fallDistance, damageMultiplier, source);
     }
 
     /**
@@ -1150,6 +1194,26 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
     }
 
     /**
+     * 站在这一格时，居民的身体（实际碰撞箱）会不会卡进方块里（0.3.4alpha13）。
+     *
+     * <p>在 {@link #isSafeStand} 之上再查一次实体 AABB：像 Create Deco 的工业铁楼梯这种
+     * 「碰撞箱从下方方块伸上来」（栏杆高达 2 格）的方块，只看当前格 / 头顶格的碰撞是查不出来的。</p>
+     */
+    public boolean isClearStand(net.minecraft.world.level.Level level,
+                                net.minecraft.core.BlockPos pos) {
+        if (!isSafeStand(level, pos)) {
+            return false;
+        }
+        double half = this.getBbWidth() / 2.0D;
+        double x = pos.getX() + 0.5D;
+        double y = pos.getY();
+        double z = pos.getZ() + 0.5D;
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(
+            x - half, y, z - half, x + half, y + this.getBbHeight(), z + half);
+        return level.noCollision(this, box);
+    }
+
+    /**
      * 这一格能不能安全站人：脚下有实体方块、**本人与头顶两格没有碰撞**、上下都不是危险方块。
      *
      * <p>2026-11-23 三修：以前要求这两格 {@code isEmpty()}（= 空气），结果**作物 / 花 / 短草 /
@@ -1205,6 +1269,10 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
             ResidentChat.announce(serverLevel, source.getLocalizedDeathMessage(this));
         }
         net.minecraft.core.BlockPos bed = this.bedPos;
+        if (serverLevel != null && bed == null) {
+            // 0.3.4alpha14：流浪居民（没床）死亡 1 秒后发黄色「离开游戏」——名字此刻取好（裸名 / 默认名）
+            ResidentLeaveNotice.schedule(serverLevel, ResidentDisplayNames.plain(this));
+        }
         super.die(source);
         if (serverLevel != null) {
             if (bed != null) {
@@ -1457,6 +1525,22 @@ public class ResidentEntity extends PathfinderMob implements net.minecraft.world
         net.minecraft.world.entity.LivingEntity attacker = this.getLastHurtByMob();
         return attacker != null && attacker.isAlive()
             && this.tickCount - this.getLastHurtByMobTimestamp() < 600;
+    }
+
+    /**
+     * 正在基地存取（存取 goal 在跑，或处于存取相关活动状态）——期间不参与社交、不挂「缺饭」需求（0.3.4alpha12）。
+     * 含进区通勤（{@code isRunning()} 为真），这样存取途中存光食物再取回来的瞬间不会被当成没饭。
+     */
+    public boolean isInBaseAccess() {
+        String activity = this.activityKey();
+        if (ResidentJobs.SUPPLY.equals(activity) || ResidentJobs.STOCK.equals(activity)
+                || ResidentJobs.HANDLING_BAG.equals(activity)
+                || ResidentJobs.CRAFTING.equals(activity)) {
+            return true;
+        }
+        com.worldplayers.resident.ai.ResidentBaseAccessGoal access =
+            com.worldplayers.resident.ai.ResidentBaseAccessGoal.find(this);
+        return access != null && access.isRunning();
     }
 
     /** 战斗血量低到该逃了（主人定的 75%，按比例算，方便以后改最大生命值）。 */

@@ -32,8 +32,6 @@ import net.minecraft.world.entity.ai.goal.Goal;
  * <p>状态显示沿用已有的**通勤 + 目的地**，速度用居民平时的走路速度。</p>
  */
 public class ResidentPathNetGoal extends Goal {
-    /** 目的地直线距离小于 12 格就不走路网（原版寻路够用）。 */
-    private static final double DIRECT_WALK_DISTANCE = 12.0D;
     /** 路网规划用的最小距离（= 起点 / 终点离路网节点的容差，见 {@link PathRoute#plan}）。 */
     private static final double MIN_TRIP_DISTANCE = PathRoute.MIN_TRIP_DISTANCE;
     /** 到达一个点的判定：水平 1.5 格内、垂直 1.5 格内。 */
@@ -156,6 +154,11 @@ public class ResidentPathNetGoal extends Goal {
     private String badExitDestKey = "";
     /** 同一趟已经换掉几个「走不通的出口」；换到 3 个就放弃这一趟（30 秒冷却）。 */
     private int badExitCount;
+    /**
+     * 当前节点实际要走向的站位（节点落在台阶方块里 / 不在顶面时，换成旁边真正能站的格子，0.3.4alpha13）。
+     * 逻辑在 {@link PathNodeWalkTargets}（小文件，避免本类继续膨胀）。
+     */
+    private final PathNodeWalkTargets walkTargets = new PathNodeWalkTargets();
 
     public ResidentPathNetGoal(ResidentEntity resident) {
         this.resident = resident;
@@ -288,6 +291,13 @@ public class ResidentPathNetGoal extends Goal {
         // 1）调试棒 / 回床：已经有明确的通勤目标
         BlockPos commute = this.resident.commuteTarget();
         if (commute != null) {
+            // 2026-12-14（0.3.4alpha3）主人现场「进房间 → 退回走廊锚点 → 再回房间」：
+            // 床离她只有 4 格，路网却非要她先回到**入口点**再走一遍完整路线，走完手一交（handoff 到床）
+            // 就把人拉回房间，下一 tick 又规划同一趟 —— 来回拉锯。
+            // 这里和「上班 / 娱乐」用同一条口径：直线 ≤ DIRECT_WALK_DISTANCE 就直接走原版寻路，不绕路网。
+            if (this.directWalk(commute)) {
+                return null;
+            }
             return new Destination(commute, this.resident.destinationText().getString(),
                 "commute:" + commute.asLong());
         }
@@ -323,28 +333,30 @@ public class ResidentPathNetGoal extends Goal {
                 }
             }
         }
-        // 3）去娱乐区的路上（日程已经挑好了区）
+        // 3）自由时间外出的路上（0.3.4alpha9：自订 / 娱乐 / 基地区）
         if (this.resident.schedule().isFree()) {
-            WorkZone planned = this.resident.schedule().entertainmentTarget();
+            WorkZone planned = this.resident.schedule().outingTarget();
             if (planned != null) {
                 BlockPos arrival = ResidentWorkGoal.zoneArrivalTarget(level, planned);
-                if (this.directWalk(arrival)) {
-                    return null;
+                if (arrival != null && !this.directWalk(arrival)) {
+                    return new Destination(arrival, planned.name(), "fun:" + planned.key());
                 }
-                return new Destination(arrival, planned.name(), "fun:" + planned.key());
             }
         }
         return null;
     }
 
     /**
-     * 目的地就在旁边（直线 ≤{@link #DIRECT_WALK_DISTANCE} 格）：直接走原版寻路，不绕路网。
+     * 目的地就在旁边（直线 ≤ {@link PathRoute#DIRECT_WALK_DISTANCE} 格）**且同层**：
+     * 直接走原版寻路，不绕路网。
      *
      * <p>2026-12-12 主人：「距离预定工作区更近的时候，居民舍近求远的先到路网，再下来走到工作区」。</p>
+     * <p>0.3.4alpha13（ari 卡一楼）：以前只看 3D 直线距离，床在二楼时走到楼下（水平 5 格 / 垂直 4 格）
+     * 就被判「够近」→ 路网中途收工 → 原版爬不上最后一段楼梯 → 永久卡住。
+     * 现在跨层的目标一律继续走路网（{@link PathRoute#directWalkAllowed}）。</p>
      */
     private boolean directWalk(BlockPos target) {
-        return this.resident.blockPosition().distSqr(target)
-            <= DIRECT_WALK_DISTANCE * DIRECT_WALK_DISTANCE;
+        return PathRoute.directWalkAllowed(this.resident.blockPosition(), target);
     }
 
     /** 工程区外圈站位（缓存 {@link #PLAN_CACHE_TICKS}；找不到 = 这次不走路网，交给工作 goal 自己走）。 */
@@ -524,10 +536,20 @@ public class ResidentPathNetGoal extends Goal {
             this.finish();
             return;
         }
-        if (this.resident.getNavigation().isDone() || this.stallTicks > STALL_SKIP_TICKS) {
-            // 最后几格走完了 / 走不到：交回原来的 goal（通勤 / 工作 / 睡眠），别在这里死等
-            this.finish();
+        // 2026-12-14（0.3.4alpha3）修「进房间 / 出走廊来回」：
+        // moveTo 只是**下发指令**，原版寻路要到下一 tick 才算出来，刚下发的瞬间 isDone() 仍是 true。
+        // 以前这里见到 isDone 就 finish() —— 人一步都没走，这一趟就被判「走完了」，下一 tick 又规划同一趟，
+        // 表现出来就是「走进房间 → 退回走廊锚点 → 又走进去」。现在改成按节流重发，只有**真卡住**才结束。
+        if (--this.navTicks > 0) {
+            if (this.stallTicks > STALL_SKIP_TICKS) {
+                this.finish();
+            }
+            return;
         }
+        this.navTicks = REPATH_INTERVAL;
+        this.resident.getNavigation().moveTo(
+            this.destinationPos.getX() + 0.5D, this.destinationPos.getY(),
+            this.destinationPos.getZ() + 0.5D, TRIP_SPEED);
     }
 
     /**
@@ -563,6 +585,7 @@ public class ResidentPathNetGoal extends Goal {
         this.handingOff = true;
         this.handoffTicks = 0;
         this.stallTicks = 0;
+        this.navTicks = REPATH_INTERVAL;
         this.resident.getNavigation().moveTo(
             this.destinationPos.getX() + 0.5D, this.destinationPos.getY(),
             this.destinationPos.getZ() + 0.5D, TRIP_SPEED);
@@ -742,7 +765,9 @@ public class ResidentPathNetGoal extends Goal {
             return false;
         }
         PathNode to = this.route.get(this.index);
-        if (!ResidentEntity.isSafeStand(level, to.pos())) {
+        // 0.3.4alpha13：节点在台阶方块里时落到它上方真的能站的位置（之前的 isSafeStand 会拒绝）
+        BlockPos dest = this.walkTarget(to);
+        if (!this.resident.isClearStand(level, dest)) {
             // 点被方块埋住 / 悬空：传送会卡进去。直接强行进段（双方都过，物理上推挤一下就好）
             this.waiting = false;
             this.waitTicks = 0;
@@ -751,7 +776,7 @@ public class ResidentPathNetGoal extends Goal {
             return true;
         }
         this.releaseSegment();
-        this.resident.teleportTo(to.pos().getX() + 0.5D, to.pos().getY(), to.pos().getZ() + 0.5D);
+        this.resident.teleportTo(dest.getX() + 0.5D, dest.getY(), dest.getZ() + 0.5D);
         this.resident.getNavigation().stop();
         this.waiting = false;
         this.waitTicks = 0;
@@ -814,8 +839,12 @@ public class ResidentPathNetGoal extends Goal {
     }
 
     private double horizontalDistSq(PathNode node) {
-        double dx = this.resident.getX() - (node.pos().getX() + 0.5D);
-        double dz = this.resident.getZ() - (node.pos().getZ() + 0.5D);
+        return this.horizontalDistSq(node.pos());
+    }
+
+    private double horizontalDistSq(BlockPos pos) {
+        double dx = this.resident.getX() - (pos.getX() + 0.5D);
+        double dz = this.resident.getZ() - (pos.getZ() + 0.5D);
         return dx * dx + dz * dz;
     }
 
@@ -843,18 +872,21 @@ public class ResidentPathNetGoal extends Goal {
             // 已经在用 MoveControl 直推这个点：千万别再让原版寻路接管（那会把直推覆盖掉）
             return;
         }
-        if (this.navigateTo(node)) {
+        // 0.3.4alpha13：节点在台阶方块里 / 不在顶面时，走「实际能站的格子」而不是方块中心
+        BlockPos target = this.walkTarget(node);
+        if (this.navigateTo(node, target)) {
             return;
         }
         // 2026-12-09：原版给不出路（Create 装饰方块 / 一格宽楼梯 / 被埋的点）→ 直接朝节点迈步。
         // 以前会每 10 tick 重发同一份「走不到的路」，玩家看到的就是站在原地抽搐旋转。
-        if (this.nudgeTo(node)) {
+        if (this.nudgeTo(node, target)) {
             return;
         }
         // 这个点原版走不到（画歪 / 被方块埋 / 隔着一层楼）：往后看 1~2 个点，能走到就直接跳过
         for (int ahead = 1; ahead <= 2 && this.index + ahead < this.route.size(); ahead++) {
             PathNode candidate = this.route.get(this.index + ahead);
-            if (!this.canReach(candidate.pos())) {
+            BlockPos aheadTarget = this.walkTarget(candidate);
+            if (!this.canReach(aheadTarget)) {
                 continue;
             }
             this.index += ahead;
@@ -862,14 +894,22 @@ public class ResidentPathNetGoal extends Goal {
             this.navTicks = 0;
             // 跳过一个走不到的点 = 抄近路绕过它：原来那一段的占用先留着，
             // 等真的到下一个点（advance）再一起还回去，别人不会从后面挤上来。
-            this.navigateTo(candidate);
+            this.navigateTo(candidate, aheadTarget);
             return;
         }
     }
 
-    private boolean navigateTo(PathNode node) {
+    /** 节点的实际站位（一般就是节点本身；台阶 / 薄平台 / 被埋的点会换到旁边能站的格子）。 */
+    private BlockPos walkTarget(PathNode node) {
+        if (this.resident.level() instanceof ServerLevel level) {
+            return this.walkTargets.targetFor(level, this.resident, node.pos());
+        }
+        return node.pos();
+    }
+
+    private boolean navigateTo(PathNode node, BlockPos target) {
         boolean moved = this.resident.getNavigation().moveTo(
-            node.pos().getX() + 0.5D, node.pos().getY(), node.pos().getZ() + 0.5D, TRIP_SPEED);
+            target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, TRIP_SPEED);
         if (!moved) {
             return false;
         }
@@ -884,8 +924,8 @@ public class ResidentPathNetGoal extends Goal {
      *
      * @return true = 已经接管这一脚（调用方别再重算路径）
      */
-    private boolean nudgeTo(PathNode node) {
-        if (Math.abs(this.resident.getY() - node.pos().getY()) > 1.25D) {
+    private boolean nudgeTo(PathNode node, BlockPos target) {
+        if (Math.abs(this.resident.getY() - target.getY()) > 1.25D) {
             // 差一整层：直推会穿模，交给调用方去试后面的点
             return false;
         }
@@ -896,7 +936,7 @@ public class ResidentPathNetGoal extends Goal {
         // 必须先停掉被截断的原版路径，否则 PathNavigation 每 tick 会把 MoveControl 覆盖回去
         this.resident.getNavigation().stop();
         this.resident.getMoveControl().setWantedPosition(
-            node.pos().getX() + 0.5D, node.pos().getY(), node.pos().getZ() + 0.5D, TRIP_SPEED);
+            target.getX() + 0.5D, target.getY(), target.getZ() + 0.5D, TRIP_SPEED);
         return true;
     }
 
@@ -909,10 +949,11 @@ public class ResidentPathNetGoal extends Goal {
         if (action == PathAction.JUMP) {
             this.resident.getJumpControl().jump();
         } else if (action == PathAction.TELEPORT) {
-            // 传送点：直接落到这个点上（必须能站，不然会卡进方块）
-            if (ResidentEntity.isSafeStand(level, node.pos())) {
-                this.resident.teleportTo(node.pos().getX() + 0.5D, node.pos().getY(),
-                    node.pos().getZ() + 0.5D);
+            // 传送点：直接落到这个点上（必须能站，不然会卡进方块）；节点在台阶里就落到它顶面
+            BlockPos target = this.walkTarget(node);
+            if (this.resident.isClearStand(level, target)) {
+                this.resident.teleportTo(target.getX() + 0.5D, target.getY(),
+                    target.getZ() + 0.5D);
             }
         }
         // WALK / CLIMB：原版寻路上台阶 / 贴梯子自己会处理
@@ -930,8 +971,10 @@ public class ResidentPathNetGoal extends Goal {
      * 站在楼梯下面一层时水平距离通常已经 >1 格，不会再误判楼层。</p>
      */
     private boolean atNode(PathNode node) {
-        double dy = Math.abs(this.resident.getY() - node.pos().getY());
-        double horizontalSq = this.horizontalDistSq(node);
+        // 0.3.4alpha13：用「实际站位」判定到点（节点在台阶方块里时，站到它顶面就算到）
+        BlockPos target = this.walkTarget(node);
+        double dy = Math.abs(this.resident.getY() - target.getY());
+        double horizontalSq = this.horizontalDistSq(target);
         if (horizontalSq <= NODE_ARRIVE_STAIRS_HORIZONTAL_SQ
                 && dy <= NODE_ARRIVE_STAIRS_VERTICAL) {
             return true;
@@ -944,7 +987,7 @@ public class ResidentPathNetGoal extends Goal {
             return true;
         }
         double limit = NODE_ARRIVE_HORIZONTAL_SQ;
-        if (this.resident.level().getBlockState(node.pos()).blocksMotion()) {
+        if (this.resident.level().getBlockState(target).blocksMotion()) {
             limit = BLOCKED_NODE_ARRIVE_SQ;
         }
         return horizontalSq <= limit;

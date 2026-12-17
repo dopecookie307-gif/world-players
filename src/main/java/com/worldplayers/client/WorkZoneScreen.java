@@ -282,6 +282,15 @@ public class WorkZoneScreen extends Screen {
         if (name.isEmpty()) {
             return;
         }
+        // 蓝图（2026-12-14，27 号文档）：不建工作区域，只在玩家本机写 schematics/<名>.nbt
+        if (WorkZone.TYPE_BLUEPRINT.equals(this.selectedType)) {
+            ZoneBlueprintExporter.export(this.minecraft == null ? null : this.minecraft.level,
+                name, this.min, this.max);
+            // 成功 / 过大 / 失败都清草稿并退出规划模式（与保存工作区域一致）
+            RegionPlanner.clear();
+            this.onClose();
+            return;
+        }
         net.neoforged.neoforge.network.PacketDistributor.sendToServer(
             new com.worldplayers.network.ZoneSavePayload(
                 name, this.selectedType, this.min, this.max, this.origin, ""));

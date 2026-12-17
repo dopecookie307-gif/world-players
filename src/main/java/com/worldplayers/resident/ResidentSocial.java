@@ -52,6 +52,14 @@ public final class ResidentSocial {
         if (!this.resident.isAlive() || this.resident.isDeadOrDying()) {
             return;
         }
+        // 2026-12-14（0.3.4alpha3）：睡着的人不挂「缺饭」需求（主人要求：睡眠中不触发社交需求）
+        if (this.resident.isSleeping() || ResidentJobs.SLEEPING.equals(this.resident.activityKey())) {
+            return;
+        }
+        // 0.3.4alpha12：基地存取期间（存光食物再取一组的那一瞬间）不能挂「缺饭」需求
+        if (this.resident.isInBaseAccess()) {
+            return;
+        }
         if (++this.checkTimer < NEED_CHECK_INTERVAL) {
             return;
         }
@@ -63,6 +71,10 @@ public final class ResidentSocial {
 
     /** 挂一个需求：{@code urgent = true} 表示是饿伤（B），会被优先选中。 */
     public void requestHelp(boolean urgent) {
+        // 存取期间先不挂（存取结束后的 A 检查会补上）
+        if (this.resident.isInBaseAccess()) {
+            return;
+        }
         boolean stillUrgent = this.hasNeed() && this.urgent;
         this.needUntil = this.resident.tickCount + NEED_TTL;
         this.urgent = urgent || stillUrgent;
@@ -103,9 +115,12 @@ public final class ResidentSocial {
     // ------------------------------------------------------------------
 
     /** 能不能当"饭"：至少有 1 点营养、不在负面食物标签里、不是生肉（负面药水效果的和吃饭那边保持一致，不细查）。 */
-    public static boolean isFood(ItemStack stack) {
+    public static boolean isFood(net.minecraft.world.level.Level level, ItemStack stack) {
         if (stack.isEmpty() || stack.is(ResidentHunger.NEGATIVE_FOOD_TAG)
                 || ResidentHunger.isRawMeat(stack)) {
+            return false;
+        }
+        if (!com.worldplayers.domain.service.ItemAllowanceService.isFoodAllowed(level, stack)) {
             return false;
         }
         FoodProperties properties = stack.get(DataComponents.FOOD);
@@ -121,7 +136,7 @@ public final class ResidentSocial {
                 continue;
             }
             ItemStack stack = inventory.getItem(slot);
-            if (isFood(stack)) {
+            if (isFood(resident.level(), stack)) {
                 count += stack.getCount();
             }
         }
@@ -150,7 +165,7 @@ public final class ResidentSocial {
                 continue;
             }
             ItemStack stack = inventory.getItem(slot);
-            if (!isFood(stack) || ResidentFoodTier.tier(stack) != tier) {
+            if (!isFood(resident.level(), stack) || ResidentFoodTier.tier(stack) != tier) {
                 continue;
             }
             // 一次一件地拿：分享是按"个数"算的，不是整摞搬走

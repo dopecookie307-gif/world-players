@@ -69,11 +69,18 @@ public class WorldPlayers {
         // 床被破坏 → 解除绑定
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             com.worldplayers.resident.BedBinder::onBlockBreak);
+        // 独立工作方块被破坏 → 全服提示并移出登记表（基地阶段 1，0.3.4alpha4）
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+            com.worldplayers.server.BaseActions::onBlockBreak);
         // 居民击杀的经验（0.3.3alpha3，24 号 F）：原版只认玩家击杀，这里按击杀功劳补一份
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
             com.worldplayers.resident.ResidentKillReward::onLivingDeath);
         // 有床居民的死亡复活队列
         net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(WorldPlayers::onServerTick);
+        // 0.3.4alpha16：居民箭矢不受受击无敌帧限制（多箭连续命中时后面的箭会被原版弹开、不造成伤害）
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(WorldPlayers::onLivingIncomingDamage);
+        // 0.3.4alpha17：居民箭矢命中前诊断 / 穿透己方居民（不误伤、不被己方盾牌挡下）
+        net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(WorldPlayers::onProjectileImpact);
     }
 
     /** 每 tick 推进「5 秒后床边复活」队列。 */
@@ -85,6 +92,8 @@ public class WorldPlayers {
         com.worldplayers.resident.ResidentDoors.tick(event.getServer());
         // 居民聊天 2 秒排队的出口（主人 2026-11-23：同时两条要排队、隔 2 秒发）
         com.worldplayers.resident.ResidentChat.tick(event.getServer());
+        // 流浪居民死亡 1 秒后的黄色「离开游戏」讯息（0.3.4alpha14）
+        com.worldplayers.resident.ResidentLeaveNotice.tick(event.getServer());
         // 调试棒：手持时给已选居民刷发光（内部 20 tick 节流）
         com.worldplayers.item.WandSelection.tick(event.getServer());
     }
@@ -108,7 +117,38 @@ public class WorldPlayers {
             net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player,
                 new com.worldplayers.network.RecruitCostPayload(
                     com.worldplayers.config.WPServerConfig.recruitFoodCost()));
+            // 基地内容快照（基地阶段 2，0.3.4alpha4）：登录先发一份，之后打开手册再刷新
+            com.worldplayers.domain.service.BaseService.syncTo(player);
+            // 物品允许策略（阶段 2，2026-12-15 晚）：全局一份，登录先发一份
+            com.worldplayers.domain.service.ItemAllowanceService.syncTo(player);
+            // 步骤 5（0.3.4alpha10）：首次进入世界赠送一本居民手册（玩家持久数据记已送标记）
+            giftManualOnce(player);
         }
+    }
+
+    /**
+     * 首次进世界赠送居民手册（可在服务端配置里关掉，默认开）。
+     *
+     * <p>用玩家持久数据记标记：每个玩家在每个世界只送一次。背包满了就掉在脚下；
+     * 顺手补授「别忘了市长梦」——原版 inventory_changed 触发器在登录时不一定触发。</p>
+     */
+    private static void giftManualOnce(net.minecraft.server.level.ServerPlayer player) {
+        if (!com.worldplayers.config.WPServerConfig.giftManualOnFirstJoin()
+                || player.isSpectator()) {
+            return;
+        }
+        net.minecraft.nbt.CompoundTag data = player.getPersistentData();
+        if (data.getBoolean("worldplayers_manual_gifted")) {
+            return;
+        }
+        data.putBoolean("worldplayers_manual_gifted", true);
+        net.minecraft.world.item.ItemStack manual = new net.minecraft.world.item.ItemStack(
+            com.worldplayers.registry.WPItems.RESIDENT_MANUAL.get());
+        if (!player.getInventory().add(manual)) {
+            player.drop(manual, false);
+        }
+        com.worldplayers.server.Achievements.award(player,
+            com.worldplayers.server.Achievements.MAYOR_DREAM, "obtained_manual");
     }
 
     /** 断线：清掉调试棒的选中表（T3）。 */
@@ -163,6 +203,53 @@ public class WorldPlayers {
         }
         if (!mob.getPersistentData().getBoolean(key)) {
             mob.setTarget(null);
+        }
+    }
+
+    /**
+     * 0.3.4alpha16：居民射出的箭（弓 / 弩的 AbstractArrow）命中时，把目标的受击无敌帧清零。
+     *
+     * <p>原版 {@code LivingEntity#hurt} 在 {@code invulnerableTime > 10} 且新伤害 ≤ lastHurt 时直接返回 false，
+     * 箭会在 {@code AbstractArrow#onHitEntity} 里被弹开（deflect）且不造成伤害 —— 多个居民 / 连续拉弓时
+     * 同一目标会连续吃箭，后面的箭就会「命中却被弹开」。这里只对 owner 是居民的箭放行，玩家与怪物之间的箭
+     * 仍按原版无敌帧走。</p>
+     */
+    private static void onLivingIncomingDamage(
+            net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent event) {
+        if (event.getEntity().level().isClientSide()) {
+            return;
+        }
+        net.minecraft.world.entity.Entity direct = event.getSource().getDirectEntity();
+        if (direct instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow
+                && arrow.getOwner() instanceof ResidentEntity) {
+            event.getEntity().invulnerableTime = 0;
+        }
+    }
+
+    /**
+     * 0.3.4alpha17：居民射出的箭在命中实体前处理。
+     * <ul>
+     *   <li>命中己方居民（含自己）→ 取消这次碰撞，箭继续飞（不会误伤，也不会被己方盾牌弹开）；</li>
+     *   <li>命中其它生物 → 先把目标受击无敌帧清零，保证这次命中正常结算。</li>
+     * </ul>
+     */
+    private static void onProjectileImpact(
+            net.neoforged.neoforge.event.entity.ProjectileImpactEvent event) {
+        if (!(event.getProjectile() instanceof net.minecraft.world.entity.projectile.AbstractArrow arrow)
+                || arrow.level().isClientSide()
+                || !(arrow.getOwner() instanceof ResidentEntity)) {
+            return;
+        }
+        if (!(event.getRayTraceResult() instanceof net.minecraft.world.phys.EntityHitResult hit)) {
+            return;
+        }
+        net.minecraft.world.entity.Entity target = hit.getEntity();
+        if (target instanceof ResidentEntity) {
+            event.setCanceled(true);
+            return;
+        }
+        if (target instanceof net.minecraft.world.entity.LivingEntity living) {
+            living.invulnerableTime = 0;
         }
     }
 
@@ -308,6 +395,32 @@ public class WorldPlayers {
             .playToClient(
                 com.worldplayers.network.ResidentInteractForcedClosePayload.TYPE,
                 com.worldplayers.network.ResidentInteractForcedClosePayload.STREAM_CODEC,
-                com.worldplayers.network.ResidentInteractForcedClosePayload::handle);
+                com.worldplayers.network.ResidentInteractForcedClosePayload::handle)
+            // 基地（基地阶段 1 / 2，0.3.4alpha4）：快照请求 / 快照广播 / 独立工作方块登记
+            .playToServer(
+                com.worldplayers.network.BaseRequestPayload.TYPE,
+                com.worldplayers.network.BaseRequestPayload.STREAM_CODEC,
+                com.worldplayers.network.BaseRequestPayload::handle)
+            .playToClient(
+                com.worldplayers.network.BaseSyncPayload.TYPE,
+                com.worldplayers.network.BaseSyncPayload.STREAM_CODEC,
+                com.worldplayers.network.BaseSyncPayload::handle)
+            .playToServer(
+                com.worldplayers.network.BaseRegisterPayload.TYPE,
+                com.worldplayers.network.BaseRegisterPayload.STREAM_CODEC,
+                com.worldplayers.network.BaseRegisterPayload::handle)
+            // 物品允许（阶段 2，2026-12-15 晚）：请求 / 同步 / 保存
+            .playToServer(
+                com.worldplayers.network.ItemAllowanceRequestPayload.TYPE,
+                com.worldplayers.network.ItemAllowanceRequestPayload.STREAM_CODEC,
+                com.worldplayers.network.ItemAllowanceRequestPayload::handle)
+            .playToClient(
+                com.worldplayers.network.ItemAllowanceSyncPayload.TYPE,
+                com.worldplayers.network.ItemAllowanceSyncPayload.STREAM_CODEC,
+                com.worldplayers.network.ItemAllowanceSyncPayload::handle)
+            .playToServer(
+                com.worldplayers.network.ItemAllowanceSavePayload.TYPE,
+                com.worldplayers.network.ItemAllowanceSavePayload.STREAM_CODEC,
+                com.worldplayers.network.ItemAllowanceSavePayload::handle);
     }
 }

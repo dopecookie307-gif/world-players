@@ -335,7 +335,9 @@ final class ManualZonePage {
         host.playButtonClick();
         if (host.minecraft() != null) {
             host.minecraft().setScreen(new WorkZoneDetailScreen(zone,
-                WorkZoneDetailScreen.FROM_SUBTYPE, this.order.currentType()));
+                host.regionBackToStorage() ? WorkZoneDetailScreen.FROM_SUBTYPE_STORAGE
+                    : WorkZoneDetailScreen.FROM_SUBTYPE,
+                this.order.currentType()));
         }
     }
 

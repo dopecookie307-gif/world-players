@@ -53,6 +53,10 @@ public final class InteractActions {
                 return;
             }
             case CHAT -> chat(player, resident);
+            case SUPPLY -> {
+                supply(player, resident);
+                return;
+            }
             default -> {
             }
         }
@@ -106,6 +110,69 @@ public final class InteractActions {
         com.worldplayers.resident.ResidentChat.say(
             player.serverLevel(), resident,
             net.minecraft.network.chat.Component.translatable("chat.worldplayers.test." + index));
+    }
+
+    /**
+     * 基地补给（0.3.4alpha11，29 号单步骤 5）：强制居民去最近的「已加载基地」存取一次。
+     *
+     * <ul>
+     *   <li>跟随 / 站立 / 工作都先切回自由活动，再无视日程 / 绑定 / 30 秒冷却强制进入存取；</li>
+     *   <li>睡眠 / 战斗中不起效（主人拍板默认口径）；</li>
+     *   <li>基地搜索范围 = 按下按钮的玩家的整个已加载范围（不限距离，只认区块已加载的基地）；</li>
+     *   <li>有基地 → 发「基地补给：有基地」聊天池（带基地名）；没有 → 发「没有基地」聊天池。</li>
+     * </ul>
+     */
+    private static void supply(ServerPlayer player, ResidentEntity resident) {
+        if (resident.isSleeping() || resident.isInCombat()
+                || resident.isDeadOrDying() || !resident.isAlive()) {
+            return;
+        }
+        net.minecraft.server.level.ServerLevel level = player.serverLevel();
+        ResidentModeService.setMode(resident, ResidentModeService.Mode.IDLE);
+        com.worldplayers.resident.WorkZone base = nearestLoadedBase(level, resident);
+        if (base == null) {
+            com.worldplayers.resident.ResidentChat.say(level, resident,
+                com.worldplayers.resident.ResidentChatPool.pick(
+                    com.worldplayers.resident.ResidentChatPool.Kind.SUPPLY_NONE,
+                    resident.getRandom()));
+            return;
+        }
+        com.worldplayers.resident.ResidentChat.say(level, resident,
+            com.worldplayers.resident.ResidentChatPool.pick(
+                com.worldplayers.resident.ResidentChatPool.Kind.SUPPLY_OK,
+                resident.getRandom(),
+                net.minecraft.network.chat.Component.literal(base.name())));
+        com.worldplayers.resident.ai.ResidentBaseAccessGoal goal =
+            com.worldplayers.resident.ai.ResidentBaseAccessGoal.find(resident);
+        if (goal != null) {
+            // forced = true：无视日程 / 绑定 / 冷却，目的地就是这个基地
+            goal.request(base, true);
+        }
+    }
+
+    @javax.annotation.Nullable
+    private static com.worldplayers.resident.WorkZone nearestLoadedBase(
+            net.minecraft.server.level.ServerLevel level, ResidentEntity resident) {
+        com.worldplayers.resident.WorkZone best = null;
+        double bestDistance = Double.MAX_VALUE;
+        for (com.worldplayers.resident.WorkZone zone
+                : com.worldplayers.resident.WorkZoneData.get(level).zones()) {
+            if (!zone.isBase()) {
+                continue;
+            }
+            // 只找已加载区块里的基地（玩家整个已加载范围，不限距离）
+            if (!level.hasChunkAt(zone.min()) || !level.hasChunkAt(zone.max())
+                    || !level.hasChunkAt(net.minecraft.core.BlockPos.containing(
+                        zone.box().getCenter()))) {
+                continue;
+            }
+            double distance = zone.box().distanceToSqr(resident.position());
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = zone;
+            }
+        }
+        return best;
     }
 
     private InteractActions() {

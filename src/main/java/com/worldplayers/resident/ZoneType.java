@@ -86,15 +86,33 @@ public record ZoneType(String id, String nameKey, Supplier<ItemStack> icon, int 
         "gui.worldplayers.zone.type.custom.tooltip", true, WorkZone.MAX_EMPLOYEES, 0, true,
         ResidentJobs.CUSTOM);
 
+    /**
+     * 基地（2026-12-14，23 号 / 25 号文档）：存东西 + 加工 + 员工的区域。
+     * 框选后里面的容器 / 工作方块自动登记；容器里的物品汇总进「殖民地物品」。
+     */
+    public static final ZoneType BASE = new ZoneType(WorkZone.TYPE_BASE,
+        "gui.worldplayers.zone.type.base", () -> new ItemStack(Items.CHEST), 0xD9A441,
+        "gui.worldplayers.zone.type.base.tooltip", true, WorkZone.MAX_EMPLOYEES, 0, true,
+        ResidentJobs.BASE);
+
+    /**
+     * 蓝图（2026-12-14，27 号文档）：**不是工作区域**，保存时只在玩家本机写
+     * {@code schematics/<名>.nbt}；没有员工栏、不算工作场所、手册类型清单里不列它。
+     */
+    public static final ZoneType BLUEPRINT = new ZoneType(WorkZone.TYPE_BLUEPRINT,
+        "gui.worldplayers.zone.type.blueprint", () -> new ItemStack(Items.FILLED_MAP), 0x66CCFF,
+        "gui.worldplayers.zone.type.blueprint.tooltip", false, 0, 0, false, null);
+
     /** 禁行区域：居民通勤 / 游荡都绕开，永远排在类型列表最底部。 */
     public static final ZoneType FORBIDDEN = new ZoneType(WorkZone.TYPE_FORBIDDEN,
         "gui.worldplayers.zone.type.forbidden", () -> new ItemStack(Items.BARRIER), 0xFF4444,
         "gui.worldplayers.zone.type.forbidden.tooltip", false, WorkZone.MAX_EMPLOYEES, 0, false, null);
 
-    /** 注册表（顺序 = 类型列表顺序：道路第一、挖掘第二、填充第三、禁行最后）。 */
+    /** 注册表（顺序 = 类型列表顺序：基地第一、道路第二、挖掘第三、填充第四、禁行最后）。 */
     private static final Map<String, ZoneType> REGISTRY = new LinkedHashMap<>();
 
     static {
+        register(BASE);
         register(ROAD);
         register(MINE);
         register(FILL);
@@ -104,6 +122,7 @@ public record ZoneType(String id, String nameKey, Supplier<ItemStack> icon, int 
         register(FISHERY);
         register(ENTERTAINMENT);
         register(CUSTOM);
+        register(BLUEPRINT);
         register(FORBIDDEN);
     }
 

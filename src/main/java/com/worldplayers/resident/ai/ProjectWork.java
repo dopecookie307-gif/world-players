@@ -461,6 +461,14 @@ final class ProjectWork {
             Component.translatable("chat.worldplayers.project.finished",
                 current.origin().getX(), current.origin().getY(), current.origin().getZ(),
                 current.name(), typeName));
+        // 0.3.4alpha9 阶段 4：挖掘工完工后追加一次「前往仓库存取」的日程（强制的，区域已经删了）
+        if (current.isMine()) {
+            ResidentBaseAccessGoal access = ResidentBaseAccessGoal.find(this.resident);
+            WorkZone base = com.worldplayers.domain.service.BaseAccessTracker.nearestBase(level, current);
+            if (access != null && base != null) {
+                access.request(base, true);
+            }
+        }
         this.projectStance = null;
         this.workStarted = false;
         this.goal.bagPaused = false;
